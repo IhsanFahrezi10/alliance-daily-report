@@ -1,37 +1,38 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Sun, Moon, Loader2 } from "lucide-react";
+import { Loader2, Moon, Sun } from "lucide-react";
 
 export default function ThemeModeToggle({ current }: { current: string }) {
   const router = useRouter();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const [mode, setMode] = useState(current);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<string | null>(null);
 
   const isDark = mode === "dark";
 
-  const handleToggle = async () => {
-    if (loading) return;
-
-    const newMode = isDark ? "light" : "dark";
-    setLoading(true);
+  const handleSetMode = async (newMode: "light" | "dark") => {
+    if (loading || newMode === (isDark ? "dark" : "light")) return;
+    setLoading(newMode);
 
     const {
       data: { user },
     } = await supabase.auth.getUser();
     if (!user) {
-      setLoading(false);
+      setLoading(null);
       toast.error("Sesi habis, login ulang");
       return;
     }
 
-    const { error } = await supabase.from("profiles").update({ theme_mode: newMode }).eq("id", user.id);
+    const { error } = await supabase
+      .from("profiles")
+      .update({ theme_mode: newMode })
+      .eq("id", user.id);
 
-    setLoading(false);
+    setLoading(null);
 
     if (error) {
       toast.error("Gagal ubah mode: " + error.message);
@@ -44,21 +45,40 @@ export default function ThemeModeToggle({ current }: { current: string }) {
   };
 
   return (
-    <button
-      type="button"
-      onClick={handleToggle}
-      disabled={loading}
-      className="relative inline-flex items-center w-[56px] h-[28px] rounded-full transition-colors disabled:opacity-50 shrink-0"
-      aria-label="Toggle dark mode"
-      title={isDark ? "Mode Gelap" : "Mode Terang"}
+    <div
+      role="group"
+      aria-label="Mode tampilan"
+      className="inline-flex items-center rounded-lg border border-ink/10 bg-ink/[0.04] p-0.5 shrink-0"
     >
-      {/* Track */}
-      <span className={`absolute inset-0 rounded-full transition-colors duration-300 ${isDark ? "bg-brand-primary" : "bg-ink/30"}`} />
+      <button
+        type="button"
+        onClick={() => handleSetMode("light")}
+        disabled={!!loading}
+        aria-pressed={!isDark}
+        className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs transition-colors cursor-pointer ${
+          !isDark
+            ? "bg-[var(--glass-surface)] text-ink font-medium border border-ink/10"
+            : "text-ink-muted hover:text-ink border border-transparent"
+        }`}
+      >
+        {loading === "light" ? <Loader2 size={13} className="animate-spin" /> : <Sun size={13} />}
+        <span>Terang</span>
+      </button>
 
-      {/* Knob */}
-      <span className={`absolute top-[3px] w-[22px] h-[22px] rounded-full bg-white shadow-md transition-transform duration-300 flex items-center justify-center ${isDark ? "translate-x-[31px]" : "translate-x-[3px]"}`}>
-        {loading ? <Loader2 size={12} className="animate-spin text-ink/60" /> : isDark ? <Moon size={12} className="text-brand-primary" strokeWidth={2.5} /> : <Sun size={12} className="text-yellow-600" strokeWidth={2.5} />}
-      </span>
-    </button>
+      <button
+        type="button"
+        onClick={() => handleSetMode("dark")}
+        disabled={!!loading}
+        aria-pressed={isDark}
+        className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs transition-colors cursor-pointer ${
+          isDark
+            ? "bg-[var(--glass-surface)] text-ink font-medium border border-ink/10"
+            : "text-ink-muted hover:text-ink border border-transparent"
+        }`}
+      >
+        {loading === "dark" ? <Loader2 size={13} className="animate-spin" /> : <Moon size={13} />}
+        <span>Gelap</span>
+      </button>
+    </div>
   );
 }

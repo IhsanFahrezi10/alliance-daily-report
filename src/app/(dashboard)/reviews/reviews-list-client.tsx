@@ -1,12 +1,22 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { format, parseISO, isWithinInterval } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
-import { Eye, CheckCheck, RotateCcw, CheckCircle2, X, Search } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCheck,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Eye,
+  Loader2,
+  RotateCcw,
+  Search,
+  X,
+} from "lucide-react";
 
 type ReviewItem = {
   id: string;
@@ -24,12 +34,73 @@ type ReviewItem = {
   } | null;
 };
 
-export default function ReviewsListClient({ reports: initialReports, departemenList, namesList }: { reports: ReviewItem[]; departemenList: string[]; namesList: string[] }) {
-  const supabase = createClient();
+const dateKeyFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" });
+const fullDateFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+const shortDateFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+const dayNumFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit",
+  timeZone: "Asia/Jakarta",
+});
+const monthShortFmt = new Intl.DateTimeFormat("id-ID", {
+  month: "short",
+  timeZone: "Asia/Jakarta",
+});
+
+function parseDateSafe(dateStr: string): Date {
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr);
+}
+
+function formatSafe(dateStr: string | null | undefined, fmt: Intl.DateTimeFormat): string {
+  if (!dateStr) return "—";
+  const dt = parseDateSafe(dateStr);
+  return Number.isNaN(dt.getTime()) ? "—" : fmt.format(dt);
+}
+
+function toDateKey(dateStr: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  const dt = new Date(dateStr);
+  return Number.isNaN(dt.getTime()) ? "" : dateKeyFmt.format(dt);
+}
+
+function getAttendanceMeta(attendance?: string | null) {
+  if (attendance === "Excused") {
+    return { label: "Izin", dot: "bg-orange-500", pill: "bg-orange-50 text-orange-700" };
+  }
+  if (attendance === "Sick") {
+    return { label: "Sakit", dot: "bg-red-500", pill: "bg-red-50 text-red-600" };
+  }
+  return { label: "Hadir", dot: "bg-green-500", pill: "bg-green-50 text-green-700" };
+}
+
+const fieldClass =
+  "w-full h-[38px] rounded-xl bg-ink/[0.04] border border-ink/12 px-3 text-xs sm:text-sm text-ink placeholder:text-ink/35 focus:outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 transition-all";
+
+export default function ReviewsListClient({
+  reports: initialReports,
+  departemenList,
+  namesList,
+}: {
+  reports: ReviewItem[];
+  departemenList: string[];
+  namesList: string[];
+}) {
+  void namesList;
+
+  const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
   const [reports, setReports] = useState(initialReports);
   const [processing, setProcessing] = useState<string | null>(null);
 
-  // Filter states
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "reviewed">("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -37,11 +108,19 @@ export default function ReviewsListClient({ reports: initialReports, departemenL
   const [nameFilter, setNameFilter] = useState("");
   const [batchFilter, setBatchFilter] = useState("");
 
-  const handleToggleReview = async (reportId: string, currentReview: any) => {
+  const sortedDepartemen = useMemo(
+    () => [...departemenList].sort((a, b) => a.localeCompare(b, "id")),
+    [departemenList]
+  );
+
+  const handleToggleReview = async (reportId: string, currentReview: ReviewItem["review"]) => {
     setProcessing(reportId);
 
     if (currentReview) {
-      const { error } = await supabase.from("report_reviews").delete().eq("id", currentReview.id);
+      const { error } = await supabase
+        .from("report_reviews")
+        .delete()
+        .eq("id", currentReview.id);
 
       setProcessing(null);
 
@@ -52,6 +131,7 @@ export default function ReviewsListClient({ reports: initialReports, departemenL
 
       setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, review: null } : r)));
       toast.success("Tanda tinjau dibatalkan");
+      router.refresh();
     } else {
       const {
         data: { user },
@@ -62,7 +142,11 @@ export default function ReviewsListClient({ reports: initialReports, departemenL
         return;
       }
 
-      const { data, error } = await supabase.from("report_reviews").insert({ report_id: reportId, reviewed_by: user.id }).select(`id, reviewed_at, reviewed_by, notes, profiles:reviewed_by (nama)`).single();
+      const { data, error } = await supabase
+        .from("report_reviews")
+        .insert({ report_id: reportId, reviewed_by: user.id })
+        .select("id, reviewed_at, reviewed_by, notes, profiles:reviewed_by (nama)")
+        .single();
 
       setProcessing(null);
 
@@ -70,6 +154,9 @@ export default function ReviewsListClient({ reports: initialReports, departemenL
         toast.error("Gagal tandai: " + error.message);
         return;
       }
+
+      const rawProfile = (data as any).profiles;
+      const reviewerNama = Array.isArray(rawProfile) ? rawProfile[0]?.nama : rawProfile?.nama;
 
       setReports((prev) =>
         prev.map((r) =>
@@ -79,14 +166,15 @@ export default function ReviewsListClient({ reports: initialReports, departemenL
                 review: {
                   id: data.id,
                   reviewed_at: data.reviewed_at,
-                  reviewer_nama: (data as any).profiles?.nama || "—",
+                  reviewer_nama: reviewerNama || "—",
                   notes: data.notes,
                 },
               }
-            : r,
-        ),
+            : r
+        )
       );
       toast.success("Logbook ditandai sudah ditinjau");
+      router.refresh();
     }
   };
 
@@ -100,254 +188,389 @@ export default function ReviewsListClient({ reports: initialReports, departemenL
   };
 
   const filteredReports = useMemo(() => {
+    const q = nameFilter.trim().toLowerCase();
     return reports.filter((r) => {
-      // Status filter
       if (statusFilter === "pending" && r.review) return false;
       if (statusFilter === "reviewed" && !r.review) return false;
 
-      // Date filter
       if (dateFrom || dateTo) {
-        const rDate = parseISO(r.tanggal);
-        try {
-          if (dateFrom && dateTo) {
-            if (
-              !isWithinInterval(rDate, {
-                start: parseISO(dateFrom),
-                end: parseISO(dateTo),
-              })
-            )
-              return false;
-          } else if (dateFrom) {
-            if (rDate < parseISO(dateFrom)) return false;
-          } else if (dateTo) {
-            if (rDate > parseISO(dateTo)) return false;
-          }
-        } catch {
-          return false;
-        }
+        const key = toDateKey(r.tanggal);
+        if (!key) return false;
+        if (dateFrom && key < dateFrom) return false;
+        if (dateTo && key > dateTo) return false;
       }
 
-      // Departemen filter
       if (departemenFilter && r.departemen_nama !== departemenFilter) return false;
-
-      // Name filter (search)
-      if (nameFilter && !r.user_nama.toLowerCase().includes(nameFilter.toLowerCase())) return false;
-
-      // Batch filter
+      if (q && !r.user_nama.toLowerCase().includes(q)) return false;
       if (batchFilter && String(r.batch) !== batchFilter) return false;
 
       return true;
     });
   }, [reports, statusFilter, dateFrom, dateTo, departemenFilter, nameFilter, batchFilter]);
 
-  const reviewedCount = reports.filter((r) => r.review).length;
-  const pendingCount = reports.length - reviewedCount;
+  const { reviewedCount, pendingCount } = useMemo(() => {
+    let reviewed = 0;
+    for (const r of reports) {
+      if (r.review) reviewed++;
+    }
+    return { reviewedCount: reviewed, pendingCount: reports.length - reviewed };
+  }, [reports]);
 
-  const activeFilterCount = [statusFilter !== "all" ? 1 : 0, dateFrom ? 1 : 0, dateTo ? 1 : 0, departemenFilter ? 1 : 0, nameFilter ? 1 : 0, batchFilter ? 1 : 0].reduce((a, b) => a + b, 0);
+  const batchOptions = useMemo(
+    () => Array.from(new Set([1, 2, ...reports.map((r) => r.batch)])).sort((a, b) => a - b),
+    [reports]
+  );
+
+  const activeFilterCount =
+    (statusFilter !== "all" ? 1 : 0) +
+    (dateFrom ? 1 : 0) +
+    (dateTo ? 1 : 0) +
+    (departemenFilter ? 1 : 0) +
+    (nameFilter ? 1 : 0) +
+    (batchFilter ? 1 : 0);
+
+  const invalidRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
 
   return (
-    <div className="space-y-6 md:space-y-8">
-      {/* HEADER */}
-      <div className="pb-5 md:pb-6 border-b border-brand-primary/25">
-        <div className="flex items-center gap-3 mb-3 flex-wrap">
-          <span className="mono text-[10px] uppercase tracking-[0.15em] text-brand-primary font-medium">HR Approver</span>
-          <div className="h-px w-8 bg-brand-primary" />
-          <span className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">{reports.length} Logbook</span>
+    <div className="space-y-3.5">
+      {/* COMPACT HEADER */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink leading-tight">
+              Review Logbook
+            </h1>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-medium tabular-nums">
+              {reports.length} logbook
+            </span>
+          </div>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Pantau dan tandai logbook intern yang sudah ditinjau.
+          </p>
         </div>
-        <h1 className="text-3xl sm:text-4xl font-light tracking-tight">
-          Review <span className="font-serif italic text-brand-primary">Logbook</span>
-        </h1>
-        <p className="text-xs sm:text-sm text-ink-muted mt-2">Pantau dan tandai logbook yang sudah ditinjau</p>
-      </div>
 
-      {/* STATS */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="border border-brand-primary/25 bg-white/40 p-4">
-          <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-1">Sudah Ditinjau</p>
-          <p className="text-2xl font-light text-green-700">{reviewedCount}</p>
-        </div>
-        <div className="border border-brand-primary/25 bg-white/40 p-4">
-          <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-1">Belum Ditinjau</p>
-          <p className="text-2xl font-light text-orange-600">{pendingCount}</p>
-        </div>
-      </div>
-
-      {/* FILTER BAR */}
-      <div className="border border-brand-primary/25 bg-white/40 p-4 md:p-5 space-y-4">
-        {/* Status filter buttons */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">Status:</span>
-          {[
-            { value: "all", label: `Semua (${reports.length})` },
-            { value: "pending", label: `Belum (${pendingCount})` },
-            { value: "reviewed", label: `Sudah (${reviewedCount})` },
-          ].map((f) => (
-            <button
-              key={f.value}
-              type="button"
-              onClick={() => setStatusFilter(f.value as any)}
-              className={`mono text-[10px] uppercase tracking-[0.15em] px-3 py-1.5 border transition-colors ${statusFilter === f.value ? "bg-brand-primary text-white border-brand-primary" : "border-ink/20 text-ink/60 hover:bg-ink/[0.03]"}`}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-xs font-medium text-ink-muted tabular-nums">
+            <span className="text-ink font-semibold">{filteredReports.length}</span> / {reports.length} tampil
+          </span>
           {activeFilterCount > 0 && (
-            <button type="button" onClick={resetFilters} className="flex items-center gap-1 mono text-[10px] uppercase tracking-[0.15em] text-red-600 hover:text-red-700 transition-colors ml-auto">
-              <X size={12} /> Reset ({activeFilterCount})
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium text-red-600 bg-red-50 hover:opacity-80 transition-opacity"
+            >
+              <X size={12} />
+              <span>Reset ({activeFilterCount})</span>
             </button>
           )}
         </div>
+      </div>
 
-        {/* Date + Departemen + Batch */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div>
-            <label className="block mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-1.5">Dari Tanggal</label>
+      {/* CLICKABLE KPI FILTER CARDS */}
+      <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+        <button
+          type="button"
+          onClick={() => setStatusFilter("all")}
+          aria-pressed={statusFilter === "all"}
+          className={`liquid-card p-3.5 sm:px-4 sm:py-3.5 flex items-center justify-between gap-2 text-left transition-all cursor-pointer ${
+            statusFilter === "all"
+              ? "ring-2 ring-brand-primary/50"
+              : " opacity-85 hover:opacity-100"
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-medium text-ink-muted truncate">Semua</p>
+            <p className="text-2xl sm:text-3xl font-semibold text-ink tabular-nums leading-none mt-1">
+              {reports.length}
+            </p>
+          </div>
+          <span className="hidden sm:flex w-9 h-9 rounded-xl bg-brand-primary/10 text-brand-primary items-center justify-center shrink-0">
+            <ClipboardCheck size={16} />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter("reviewed")}
+          aria-pressed={statusFilter === "reviewed"}
+          className={`liquid-card p-3.5 sm:px-4 sm:py-3.5 flex items-center justify-between gap-2 text-left transition-all cursor-pointer ${
+            statusFilter === "reviewed"
+              ? "ring-2 ring-green-500/50"
+              : " opacity-85 hover:opacity-100"
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-medium text-ink-muted truncate">Ditinjau</p>
+            <p className="text-2xl sm:text-3xl font-semibold text-green-700 tabular-nums leading-none mt-1">
+              {reviewedCount}
+            </p>
+          </div>
+          <span className="hidden sm:flex w-9 h-9 rounded-xl bg-green-50 text-green-700 items-center justify-center shrink-0">
+            <CheckCircle2 size={16} />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter("pending")}
+          aria-pressed={statusFilter === "pending"}
+          className={`liquid-card p-3.5 sm:px-4 sm:py-3.5 flex items-center justify-between gap-2 text-left transition-all cursor-pointer ${
+            statusFilter === "pending"
+              ? "ring-2 ring-orange-500/50"
+              : " opacity-85 hover:opacity-100"
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-medium text-ink-muted truncate">Belum</p>
+            <p className="text-2xl sm:text-3xl font-semibold text-orange-700 tabular-nums leading-none mt-1">
+              {pendingCount}
+            </p>
+          </div>
+          <span className="hidden sm:flex w-9 h-9 rounded-xl bg-orange-50 text-orange-700 items-center justify-center shrink-0">
+            <Clock size={16} />
+          </span>
+        </button>
+      </div>
+
+      {/* SINGLE-ROW FILTER BAR */}
+      <section className="liquid-card p-3 sm:p-3.5 space-y-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+          <div className="sm:col-span-2 lg:col-span-4 space-y-1">
+            <label htmlFor="review-search-name" className="text-[11px] font-medium text-ink-muted pl-1">
+              Cari nama intern
+            </label>
+            <div className="relative">
+              <Search
+                size={14}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/40"
+              />
+              <input
+                id="review-search-name"
+                type="text"
+                value={nameFilter}
+                onChange={(e) => setNameFilter(e.target.value)}
+                placeholder="Ketik nama untuk mencari..."
+                className={`${fieldClass} pl-9 pr-8`}
+              />
+              {nameFilter && (
+                <button
+                  type="button"
+                  onClick={() => setNameFilter("")}
+                  aria-label="Hapus pencarian nama"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-ink/50 hover:text-ink hover:bg-ink/[0.08] transition-colors"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="lg:col-span-2 space-y-1">
+            <label htmlFor="review-date-from" className="text-[11px] font-medium text-ink-muted pl-1">
+              Dari
+            </label>
             <input
+              id="review-date-from"
               type="date"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
-              className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-2 text-sm font-mono transition-colors"
+              className={`${fieldClass} tabular-nums dark:[color-scheme:dark]`}
             />
           </div>
-          <div>
-            <label className="block mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-1.5">Sampai Tanggal</label>
+
+          <div className="lg:col-span-2 space-y-1">
+            <label htmlFor="review-date-to" className="text-[11px] font-medium text-ink-muted pl-1">
+              Sampai
+            </label>
             <input
+              id="review-date-to"
               type="date"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
-              className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-2 text-sm font-mono transition-colors"
+              className={`${fieldClass} tabular-nums dark:[color-scheme:dark]`}
             />
           </div>
-          <div>
-            <label className="block mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-1.5">Departemen</label>
+
+          <div className="lg:col-span-2 space-y-1">
+            <label htmlFor="review-departemen" className="text-[11px] font-medium text-ink-muted pl-1">
+              Departemen
+            </label>
             <select
+              id="review-departemen"
               value={departemenFilter}
               onChange={(e) => setDepartemenFilter(e.target.value)}
-              className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-2 text-sm transition-colors cursor-pointer"
+              className={`${fieldClass} cursor-pointer`}
             >
-              <option value="">Semua Departemen</option>
-              {departemenList.map((d) => (
-                <option key={d} value={d}>
+              <option value="" className="bg-paper text-ink">
+                Semua
+              </option>
+              {sortedDepartemen.map((d) => (
+                <option key={d} value={d} className="bg-paper text-ink">
                   {d}
                 </option>
               ))}
             </select>
           </div>
-          <div>
-            <label className="block mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-1.5">Batch</label>
+
+          <div className="lg:col-span-2 space-y-1">
+            <label htmlFor="review-batch" className="text-[11px] font-medium text-ink-muted pl-1">
+              Batch
+            </label>
             <select
+              id="review-batch"
               value={batchFilter}
               onChange={(e) => setBatchFilter(e.target.value)}
-              className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-2 text-sm transition-colors cursor-pointer"
+              className={`${fieldClass} cursor-pointer`}
             >
-              <option value="">Semua Batch</option>
-              <option value="1">Batch 1</option>
-              <option value="2">Batch 2</option>
+              <option value="" className="bg-paper text-ink">
+                Semua
+              </option>
+              {batchOptions.map((b) => (
+                <option key={b} value={String(b)} className="bg-paper text-ink">
+                  Batch {b}
+                </option>
+              ))}
             </select>
           </div>
         </div>
 
-        {/* Name search */}
-        <div>
-          <label className="block mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-1.5">Cari Nama Intern</label>
-          <div className="relative">
-            <Search size={14} className="absolute left-0 top-1/2 -translate-y-1/2 text-ink/40" />
-            <input
-              type="text"
-              value={nameFilter}
-              onChange={(e) => setNameFilter(e.target.value)}
-              placeholder="Ketik nama untuk mencari..."
-              className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-2 pl-6 text-sm transition-colors placeholder:text-ink/30"
-            />
-            {nameFilter && (
-              <button type="button" onClick={() => setNameFilter("")} className="absolute right-0 top-1/2 -translate-y-1/2 text-ink/40 hover:text-ink">
-                <X size={14} />
-              </button>
-            )}
-          </div>
-          {nameFilter && (
-            <p className="mono text-[10px] text-ink/60 mt-1">
-              {filteredReports.length} hasil untuk "{nameFilter}"
-            </p>
-          )}
-        </div>
-      </div>
-
-      {/* RESULT COUNT */}
-      <div className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">
-        Menampilkan {filteredReports.length} dari {reports.length} logbook
-      </div>
+        {invalidRange && (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 pl-1">
+            <AlertCircle size={13} className="shrink-0" />
+            <span>Tanggal &quot;Dari&quot; tidak boleh lebih besar dari &quot;Sampai&quot;.</span>
+          </p>
+        )}
+      </section>
 
       {/* LIST */}
       {filteredReports.length === 0 ? (
-        <div className="border border-dashed border-ink/25 p-12 text-center">
-          <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/40">Tidak ada logbook untuk filter ini</p>
+        <div className="liquid-card p-10 text-center space-y-3">
+          <div className="w-11 h-11 rounded-2xl bg-ink/[0.05] text-ink/35 flex items-center justify-center mx-auto">
+            <ClipboardCheck size={20} />
+          </div>
+          <div>
+            <p className="text-sm sm:text-base font-semibold text-ink">Tidak ada logbook yang cocok</p>
+            <p className="text-xs text-ink-muted mt-1">
+              Coba ubah filter tanggal, departemen, batch, atau kata kunci pencarian.
+            </p>
+          </div>
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium text-brand-primary bg-brand-primary/10 hover:bg-brand-primary/18 transition-colors"
+            >
+              <X size={13} />
+              <span>Reset filter</span>
+            </button>
+          )}
         </div>
       ) : (
-        <div className="space-y-2">
-          {filteredReports.map((r, idx) => {
-            const isReviewed = !!r.review;
-            const isProcessing = processing === r.id;
+        <div className="liquid-card p-1.5 sm:p-2 divide-y divide-ink/[0.06]">
+          {filteredReports.map((r) => {
+            const isReviewed = Boolean(r.review);
+            const isBusy = processing === r.id;
+            const attendance = getAttendanceMeta(r.attendance);
 
             return (
-              <div key={r.id} className={`border bg-white/40 ${isReviewed ? "border-green-200 bg-green-50/30" : "border-ink/15"}`}>
-                <div className="p-4 md:p-5 flex flex-col md:flex-row md:items-center gap-4">
-                  {/* Left — Info */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-start gap-3">
-                      <span className="mono text-[10px] text-ink/60 mt-0.5 shrink-0">{String(idx + 1).padStart(2, "0")}</span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className="font-serif italic text-base md:text-lg leading-tight">
-                            {format(new Date(r.tanggal), "d MMMM yyyy", {
-                              locale: localeId,
-                            })}
-                          </p>
-                          <span className="mono text-[9px] uppercase tracking-[0.15em] px-2 py-0.5 border border-brand-primary/30 text-ink/60">Batch {r.batch}</span>
-                        </div>
-                        <div className="flex items-center gap-2 mt-1 flex-wrap">
-                          <span className="text-xs font-medium">{r.user_nama}</span>
-                          <span className="mono text-[10px] text-ink/30">·</span>
-                          <span className="mono text-[10px] uppercase tracking-[0.1em] text-ink/60">{r.departemen_nama}</span>
-                          <span className="mono text-[10px] text-ink/30">·</span>
-                          <span className="mono text-[10px] text-ink/60">{r.activity_count} aktivitas</span>
-                        </div>
-                        {isReviewed && (
-                          <p className="mono text-[10px] text-green-700 mt-1.5 flex items-center gap-1.5 flex-wrap">
-                            <CheckCircle2 size={11} />
-                            <span>
-                              Ditinjau oleh {r.review?.reviewer_nama} · {r.review ? format(new Date(r.review.reviewed_at), "d MMM yyyy", { locale: localeId }) : ""}
-                            </span>
-                          </p>
-                        )}
-                      </div>
-                    </div>
+              <div
+                key={r.id}
+                className="px-2.5 py-2.5 sm:px-3.5 sm:py-2.5 hover:bg-ink/[0.03] transition-colors flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-4"
+              >
+                <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex flex-col items-center justify-center shrink-0 leading-none ${
+                      isReviewed
+                        ? "bg-green-50 text-green-700"
+                        : "bg-orange-50 text-orange-700"
+                    }`}
+                  >
+                    <span className="text-xs font-semibold tabular-nums">
+                      {formatSafe(r.tanggal, dayNumFmt)}
+                    </span>
+                    <span className="text-[10px] opacity-85 mt-0.5">
+                      {formatSafe(r.tanggal, monthShortFmt)}
+                    </span>
                   </div>
 
-                  {/* Right — Actions */}
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Link href={`/report/${r.id}`} className="flex items-center gap-1.5 border border-brand-primary/30 hover:bg-ink/[0.03] transition-colors px-3 py-2 mono text-[10px] uppercase tracking-[0.15em]">
-                      <Eye size={12} /> Lihat
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleReview(r.id, r.review)}
-                      disabled={isProcessing}
-                      className={`flex items-center gap-1.5 px-3 py-2 mono text-[10px] uppercase tracking-[0.15em] transition-colors disabled:opacity-50 ${
-                        isReviewed ? "border border-brand-primary/30 hover:bg-ink/[0.03]" : "bg-brand-primary text-white hover:bg-brand-hover"
-                      }`}
-                    >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="text-[13px] sm:text-sm font-semibold text-ink leading-tight truncate">
+                        {r.user_nama}
+                      </p>
+                      <span className="text-[11px] text-ink-muted">·</span>
+                      <span className="text-xs font-medium text-ink/80">
+                        {formatSafe(r.tanggal, fullDateFmt)}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-ink/[0.05] text-ink/70 text-[10px] font-medium tabular-nums">
+                        B{r.batch}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium ${attendance.pill}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${attendance.dot}`} />
+                        {attendance.label}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-ink-muted mt-0.5">
+                      <span>{r.departemen_nama}</span>
+                      <span className="opacity-40">·</span>
+                      <span className="tabular-nums">{r.activity_count} aktivitas</span>
+                      <span className="opacity-40">·</span>
                       {isReviewed ? (
-                        <>
-                          <RotateCcw size={12} /> Batal
-                        </>
+                        <span className="inline-flex items-center gap-1 font-medium text-green-700">
+                          <CheckCircle2 size={11} className="shrink-0" />
+                          <span>
+                            Ditinjau {r.review?.reviewer_nama} ({formatSafe(r.review?.reviewed_at, shortDateFmt)})
+                          </span>
+                        </span>
                       ) : (
-                        <>
-                          <CheckCheck size={12} /> Tandai
-                        </>
+                        <span className="inline-flex items-center gap-1 font-medium text-orange-700">
+                          <Clock size={11} className="shrink-0" />
+                          <span>Menunggu tinjauan</span>
+                        </span>
                       )}
-                    </button>
+                    </div>
                   </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0 pl-13 md:pl-0">
+                  <Link
+                    href={`/report/${r.id}`}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-ink/80 bg-ink/[0.05] hover:bg-ink/[0.09] border border-ink/10 transition-colors whitespace-nowrap"
+                  >
+                    <Eye size={13} />
+                    <span>Lihat</span>
+                  </Link>
+
+                  <button
+                    type="button"
+                    onClick={() => handleToggleReview(r.id, r.review)}
+                    disabled={isBusy}
+                    className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors disabled:opacity-50 whitespace-nowrap ${
+                      isReviewed
+                        ? "bg-ink/[0.05] hover:bg-ink/[0.09] border border-ink/10 text-ink/80"
+                        : "liquid-btn-primary"
+                    }`}
+                  >
+                    {isBusy ? (
+                      <>
+                        <Loader2 size={13} className="animate-spin" />
+                        <span>Proses...</span>
+                      </>
+                    ) : isReviewed ? (
+                      <>
+                        <RotateCcw size={13} />
+                        <span>Batal</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCheck size={13} />
+                        <span>Tandai</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             );

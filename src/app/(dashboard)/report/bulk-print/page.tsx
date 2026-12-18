@@ -1,33 +1,89 @@
 "use client";
 
-import { useEffect, useState, Suspense } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { PDFDownloadLink, PDFViewer } from "@react-pdf/renderer";
 import { createClient } from "@/lib/supabase/client";
 import WeeklyReportPDF, { WeeklyReportData } from "@/components/pdf/weekly-report-pdf";
-import { format } from "date-fns";
-import { id as localeId } from "date-fns/locale";
-import { Download, FileText, ArrowLeft, Printer } from "lucide-react";
-import Link from "next/link";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Download,
+  Eye,
+  EyeOff,
+  FileText,
+  Loader2,
+  Printer,
+} from "lucide-react";
+
+const longFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+const chipFmt = new Intl.DateTimeFormat("id-ID", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  timeZone: "Asia/Jakarta",
+});
+
+function safeFormat(dateStr: string, fmt: Intl.DateTimeFormat): string {
+  const dt = new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr);
+  if (Number.isNaN(dt.getTime())) return "—";
+  return fmt.format(dt);
+}
+
+function BulkPrintLoading({ label }: { label: string }) {
+  return (
+    <div className="liquid-card p-12 min-h-[24rem] flex flex-col items-center justify-center gap-2.5 text-center">
+      <Loader2 size={22} className="animate-spin text-brand-primary" />
+      <p className="text-xs sm:text-sm font-medium text-ink-muted">{label}</p>
+    </div>
+  );
+}
 
 function BulkPrintContent() {
   const searchParams = useSearchParams();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const idsParam = searchParams.get("ids") || "";
-  const ids = idsParam.split(",").filter(Boolean);
+  const ids = useMemo(
+    () =>
+      idsParam
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [idsParam]
+  );
 
+  const [mounted, setMounted] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [reports, setReports] = useState<WeeklyReportData[]>([]);
 
   useEffect(() => {
+    setMounted(true);
+    setShowPreview(window.innerWidth >= 768);
+  }, []);
+
+  useEffect(() => {
     if (!ids.length) {
+      setReports([]);
+      setError(null);
       setLoading(false);
       return;
     }
 
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
     const fetchData = async () => {
-      const { data } = await supabase
+      const { data, error: fetchError } = await supabase
         .from("reports")
         .select(
           `
@@ -37,152 +93,235 @@ function BulkPrintContent() {
             departemen:departemen_id (nama)
           ),
           report_activities (*)
-        `,
+        `
         )
         .in("id", ids)
         .is("deleted_at", null)
         .order("tanggal", { ascending: true });
 
-      setReports((data as WeeklyReportData[]) || []);
+      if (cancelled) return;
+
+      if (fetchError) {
+        setError(fetchError.message);
+        setReports([]);
+      } else {
+        setReports((data as WeeklyReportData[]) || []);
+      }
       setLoading(false);
     };
 
     fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idsParam]);
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, ids]);
+
+  const first = reports[0];
+  const last = reports[reports.length - 1];
+
+  const periodLabel = useMemo(() => {
+    if (!first || !last) return "";
+    return `${safeFormat(first.tanggal, longFmt)} — ${safeFormat(last.tanggal, longFmt)}`;
+  }, [first, last]);
+
+  const filename = useMemo(() => {
+    if (!first || !last) return "Logbook.pdf";
+    const userName = first.profiles?.nama?.trim() || "user";
+    return `Logbook-${userName.replace(/\s+/g, "_")}-${first.tanggal}_to_${last.tanggal}.pdf`;
+  }, [first, last]);
+
+  const pdfDocument = useMemo(
+    () =>
+      reports.length > 0 ? (
+        <WeeklyReportPDF reports={reports} periodLabel={periodLabel} />
+      ) : null,
+    [reports, periodLabel]
+  );
 
   if (!ids.length) {
     return (
-      <div className="max-w-3xl space-y-6">
-        <div className="border border-dashed border-ink/25 p-12 text-center">
-          <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60 mb-4">Tidak ada logbook dipilih</p>
-          <Link href="/report" className="inline-flex items-center gap-2 bg-brand-primary text-white hover:bg-brand-hover transition-colors px-5 py-3 mono text-[11px] uppercase tracking-[0.2em]">
-            <ArrowLeft size={13} /> Kembali ke Logbook
-          </Link>
+      <div className="liquid-card p-10 text-center space-y-3">
+        <div className="w-11 h-11 rounded-2xl bg-ink/[0.05] text-ink/35 flex items-center justify-center mx-auto">
+          <Printer size={20} />
         </div>
+        <div>
+          <p className="text-sm sm:text-base font-semibold text-ink">Tidak ada logbook dipilih</p>
+          <p className="text-xs text-ink-muted mt-1">
+            Pilih minimal satu logbook dari daftar untuk mencetak gabungan.
+          </p>
+        </div>
+        <Link
+          href="/report"
+          className="liquid-btn-primary h-[38px] inline-flex items-center justify-center gap-1.5 px-4 rounded-full text-xs sm:text-sm font-medium"
+        >
+          <ArrowLeft size={14} />
+          <span>Kembali ke logbook</span>
+        </Link>
       </div>
     );
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-96">
-        <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60">Memuat data...</p>
-      </div>
-    );
+    return <BulkPrintLoading label="Memuat data logbook..." />;
   }
 
-  if (!reports.length) {
+  if (error) {
     return (
-      <div className="max-w-3xl space-y-6">
-        <div className="border border-dashed border-ink/25 p-12 text-center">
-          <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60 mb-4">Data tidak ditemukan</p>
-          <Link href="/report" className="inline-flex items-center gap-2 bg-brand-primary text-white hover:bg-brand-hover transition-colors px-5 py-3 mono text-[11px] uppercase tracking-[0.2em]">
-            <ArrowLeft size={13} /> Kembali
-          </Link>
+      <div className="space-y-3.5">
+        <Link
+          href="/report"
+          className="h-[36px] inline-flex items-center gap-1.5 px-4 rounded-full liquid-pill text-xs font-medium text-ink/80 hover:text-brand-primary transition-colors"
+        >
+          <ArrowLeft size={14} />
+          <span>Kembali ke logbook</span>
+        </Link>
+        <div className="liquid-card p-4 sm:p-5 flex items-start gap-3">
+          <span className="w-9 h-9 rounded-xl bg-red-500/12 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+            <AlertCircle size={17} />
+          </span>
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-sm font-semibold text-ink">Gagal memuat data</p>
+            <p className="text-xs sm:text-sm text-red-600 dark:text-red-400 break-words">{error}</p>
+          </div>
         </div>
       </div>
     );
   }
 
-  const first = reports[0];
-  const last = reports[reports.length - 1];
-  const periodLabel = `${format(new Date(first.tanggal), "d MMM yyyy", {
-    locale: localeId,
-  })} — ${format(new Date(last.tanggal), "d MMM yyyy", {
-    locale: localeId,
-  })}`;
-
-  const userName = first.profiles?.nama || "user";
-  const filename = `Logbook-${userName.replace(/\s+/g, "_")}-${first.tanggal}_to_${last.tanggal}.pdf`;
+  if (!reports.length || !pdfDocument) {
+    return (
+      <div className="liquid-card p-10 text-center space-y-3">
+        <div className="w-11 h-11 rounded-2xl bg-ink/[0.05] text-ink/35 flex items-center justify-center mx-auto">
+          <FileText size={20} />
+        </div>
+        <div>
+          <p className="text-sm sm:text-base font-semibold text-ink">Data tidak ditemukan</p>
+          <p className="text-xs text-ink-muted mt-1">
+            Logbook yang dipilih mungkin sudah dihapus atau tautan tidak valid.
+          </p>
+        </div>
+        <Link
+          href="/report"
+          className="liquid-btn-primary h-[38px] inline-flex items-center justify-center gap-1.5 px-4 rounded-full text-xs sm:text-sm font-medium"
+        >
+          <ArrowLeft size={14} />
+          <span>Kembali ke logbook</span>
+        </Link>
+      </div>
+    );
+  }
 
   return (
-    <div className="max-w-6xl space-y-6 md:space-y-8">
-      {/* HEADER */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 md:pb-6 border-b border-brand-primary/25">
-        <div className="flex items-center gap-3 md:gap-4 min-w-0">
-          <Link href="/report" className="p-2 hover:bg-ink/[0.05] transition-colors shrink-0">
-            <ArrowLeft size={18} />
+    <div className="space-y-3.5">
+      {/* COMPACT 1-ROW HEADER */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            href="/report"
+            aria-label="Kembali ke daftar logbook"
+            className="w-9 h-9 rounded-full liquid-pill flex items-center justify-center text-ink/75 hover:text-brand-primary transition-colors shrink-0"
+          >
+            <ArrowLeft size={16} />
           </Link>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 md:gap-3 mb-1.5 flex-wrap">
-              <span className="mono text-[11px] uppercase tracking-[0.15em] text-brand-primary font-medium">Bulk Print</span>
-              <div className="h-px w-6 md:w-8 bg-brand-primary" />
-              <span className="mono text-[11px] uppercase tracking-[0.2em] text-ink/60">{reports.length} Logbook</span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink leading-tight">
+                Print Gabungan
+              </h1>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-medium tabular-nums">
+                {reports.length} logbook
+              </span>
             </div>
-            <h1 className="text-xl md:text-2xl font-light tracking-tight">Preview Print Gabungan</h1>
-            <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/70 mt-1">Periode: {periodLabel}</p>
+            <p className="text-xs text-ink-muted mt-0.5 tabular-nums truncate">
+              Periode: {periodLabel}
+            </p>
           </div>
         </div>
 
-        <PDFDownloadLink
-          document={<WeeklyReportPDF reports={reports} periodLabel={periodLabel} />}
-          fileName={filename}
-          className="flex items-center justify-center gap-2 bg-brand-primary text-white hover:bg-brand-hover transition-colors px-5 py-3 mono text-[11px] uppercase tracking-[0.2em] shrink-0"
-        >
-          {({ loading }) =>
-            loading ? (
-              "Menyiapkan..."
-            ) : (
-              <>
-                <Download size={13} /> Download PDF
-              </>
-            )
-          }
-        </PDFDownloadLink>
+        <div className="flex items-center gap-2 shrink-0 flex-wrap pl-12 sm:pl-0">
+          <button
+            type="button"
+            onClick={() => setShowPreview((v) => !v)}
+            className="h-[38px] inline-flex items-center justify-center gap-1.5 px-4 rounded-full bg-ink/[0.05] hover:bg-ink/[0.09] border border-ink/10 text-xs font-medium text-ink/85 transition-colors whitespace-nowrap"
+          >
+            {showPreview ? <EyeOff size={14} /> : <Eye size={14} />}
+            <span>{showPreview ? "Tutup preview" : "Preview PDF"}</span>
+          </button>
+
+          {mounted && (
+            <PDFDownloadLink
+              document={pdfDocument}
+              fileName={filename}
+              className="liquid-btn-primary h-[38px] inline-flex items-center justify-center gap-1.5 px-4 rounded-full text-xs font-medium whitespace-nowrap"
+            >
+              {({ loading: pdfLoading }) =>
+                pdfLoading ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>Menyiapkan...</span>
+                  </>
+                ) : (
+                  <>
+                    <Download size={13} />
+                    <span>Download PDF</span>
+                  </>
+                )
+              }
+            </PDFDownloadLink>
+          )}
+        </div>
       </div>
 
-      {/* SUMMARY */}
-      <div className="border border-brand-primary/25 bg-white/40 p-4 md:p-5">
-        <div className="flex items-center gap-2 mb-3">
-          <Printer size={14} className="text-brand-primary" />
-          <p className="mono text-[11px] uppercase tracking-[0.2em] text-ink/60">Logbook yang akan digabung:</p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {reports.map((r, idx) => (
-            <span key={r.id} className="flex items-center gap-1.5 mono text-[11px] uppercase tracking-[0.15em] border border-brand-primary/30 px-2.5 py-1.5 text-ink/70">
-              <span className="text-ink/60">{String(idx + 1).padStart(2, "0")}</span>
-              {format(new Date(r.tanggal), "EEE, d MMM", {
-                locale: localeId,
-              })}
-              <span className="text-ink/30">·</span>
-              <span className="text-brand-primary font-medium">{r.report_activities?.length || 0}x</span>
+      {/* SLIM INCLUDED-DATES STRIP */}
+      <section className="liquid-card px-3.5 py-3 sm:px-4 flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted mr-1 shrink-0">
+          <Printer size={13} className="text-brand-primary" />
+          <span>Digabung:</span>
+        </span>
+        {reports.map((r, idx) => (
+          <span
+            key={r.id}
+            className="inline-flex items-center gap-1.5 rounded-full bg-ink/[0.04] border border-ink/10 px-2.5 py-1 text-[11px] text-ink/85"
+          >
+            <span className="text-[10px] font-semibold text-ink-muted tabular-nums">
+              {String(idx + 1).padStart(2, "0")}
             </span>
-          ))}
-        </div>
-      </div>
+            <span className="font-medium">{safeFormat(r.tanggal, chipFmt)}</span>
+            <span className="px-1.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[10px] font-semibold tabular-nums leading-none">
+              {r.report_activities?.length || 0}x
+            </span>
+          </span>
+        ))}
+      </section>
 
       {/* PREVIEW */}
-      <div className="border border-brand-primary/25 bg-white">
-        <div className="px-4 md:px-5 py-3 border-b border-brand-primary/25 flex items-center gap-2 mono text-[10px] md:text-[10px] uppercase tracking-[0.2em] text-ink/70 overflow-hidden">
-          <FileText size={12} className="shrink-0" />
-          <span className="truncate">Preview — {filename}</span>
-        </div>
-
-        <div className="md:hidden">
-          <PDFViewer width="100%" height="600" showToolbar={false}>
-            <WeeklyReportPDF reports={reports} periodLabel={periodLabel} />
-          </PDFViewer>
-        </div>
-        <div className="hidden md:block">
-          <PDFViewer width="100%" height="900" showToolbar={false}>
-            <WeeklyReportPDF reports={reports} periodLabel={periodLabel} />
-          </PDFViewer>
-        </div>
-      </div>
+      {mounted && showPreview && (
+        <section className="liquid-card overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-ink/10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-brand-primary/10 text-brand-primary flex items-center justify-center shrink-0">
+                <FileText size={13} />
+              </span>
+              <span className="truncate text-xs font-medium text-ink/85">{filename}</span>
+            </div>
+            <span className="hidden sm:inline-flex px-2.5 py-0.5 rounded-full bg-ink/[0.05] text-ink-muted text-[10px] font-medium shrink-0">
+              Preview A4
+            </span>
+          </div>
+          <div className="h-[540px] md:h-[820px] bg-white">
+            <PDFViewer width="100%" height="100%" showToolbar={false}>
+              {pdfDocument}
+            </PDFViewer>
+          </div>
+        </section>
+      )}
     </div>
   );
 }
 
 export default function BulkPrintPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex items-center justify-center h-96">
-          <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60">Memuat...</p>
-        </div>
-      }
-    >
+    <Suspense fallback={<BulkPrintLoading label="Menyiapkan halaman print..." />}>
       <BulkPrintContent />
     </Suspense>
   );

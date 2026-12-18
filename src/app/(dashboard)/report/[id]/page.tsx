@@ -1,11 +1,81 @@
 import { createClient } from "@/lib/supabase/server";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
-import { format } from "date-fns";
-import { id as localeId } from "date-fns/locale";
-import { Printer, Pencil, ArrowLeft, CheckCircle2, Circle, Clock } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  Circle,
+  Clock,
+  Lightbulb,
+  ListChecks,
+  Pencil,
+  Printer,
+  StickyNote,
+  User,
+} from "lucide-react";
 import CommentsSection from "@/components/report/comments-section";
 import ReviewToggleButton from "@/components/report/review-toggle-button";
+
+const titleDateFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+const fullDateFmt = new Intl.DateTimeFormat("id-ID", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+const reviewDateFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "Asia/Jakarta",
+});
+
+function parseDateSafe(dateStr: string): Date {
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr);
+}
+
+function getAttendanceMeta(attendance?: string | null) {
+  if (attendance === "Excused") {
+    return { label: "Izin", dot: "bg-orange-500", pill: "bg-orange-50 text-orange-700" };
+  }
+  if (attendance === "Sick") {
+    return { label: "Sakit", dot: "bg-red-500", pill: "bg-red-50 text-red-600" };
+  }
+  return { label: "Hadir", dot: "bg-green-500", pill: "bg-green-50 text-green-700" };
+}
+
+const statusMeta: Record<
+  string,
+  { label: string; pill: string; Icon: typeof CheckCircle2 }
+> = {
+  selesai: {
+    label: "Selesai",
+    pill: "bg-green-50 text-green-700",
+    Icon: CheckCircle2,
+  },
+  on_progress: {
+    label: "Progress",
+    pill: "bg-orange-50 text-orange-700",
+    Icon: Clock,
+  },
+  pending: {
+    label: "Pending",
+    pill: "bg-ink/[0.06] text-ink/70",
+    Icon: Circle,
+  },
+};
 
 export default async function ViewReportPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -16,12 +86,14 @@ export default async function ViewReportPage({ params }: { params: Promise<{ id:
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  // Query role current user
-  const { data: myProfile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
+  const { data: myProfile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .single();
 
   const isHrApprover = myProfile?.role === "hr_approver";
 
-  // Query report
   const { data: reportRaw } = await supabase
     .from("reports")
     .select(
@@ -34,7 +106,7 @@ export default async function ViewReportPage({ params }: { params: Promise<{ id:
         departemen:departemen_id (nama)
       ),
       report_activities (*)
-    `,
+    `
     )
     .eq("id", id)
     .single();
@@ -42,234 +114,307 @@ export default async function ViewReportPage({ params }: { params: Promise<{ id:
   if (!reportRaw) notFound();
   const report = reportRaw as any;
 
-  // Query review terpisah
-  const { data: reviewRow } = await supabase.from("report_reviews").select("id, reviewed_at, reviewed_by, notes").eq("report_id", id).maybeSingle();
+  const { data: reviewRow } = await supabase
+    .from("report_reviews")
+    .select("id, reviewed_at, reviewed_by, notes")
+    .eq("report_id", id)
+    .maybeSingle();
 
-  // Ambil nama reviewer
   let reviewerName: string | null = null;
   if (reviewRow?.reviewed_by) {
-    const { data: reviewerProfile } = await supabase.from("profiles").select("nama").eq("id", reviewRow.reviewed_by).single();
+    const { data: reviewerProfile } = await supabase
+      .from("profiles")
+      .select("nama")
+      .eq("id", reviewRow.reviewed_by)
+      .single();
     reviewerName = reviewerProfile?.nama || null;
   }
 
-  // Query komentar
-  const { data: commentsData } = await supabase.from("report_comments").select("id, content, created_at, author_id, author:author_id (nama, role)").eq("report_id", id).order("created_at", { ascending: true });
+  const { data: commentsData } = await supabase
+    .from("report_comments")
+    .select("id, content, created_at, author_id, author:author_id (nama, role)")
+    .eq("report_id", id)
+    .order("created_at", { ascending: true });
 
   const comments = commentsData || [];
 
-  // Defensive activities
-  const activities = Array.isArray(report.report_activities) ? [...report.report_activities].sort((a: any, b: any) => (a.urutan || 0) - (b.urutan || 0)) : [];
+  const activities = Array.isArray(report.report_activities)
+    ? [...report.report_activities].sort((a: any, b: any) => (a.urutan || 0) - (b.urutan || 0))
+    : [];
 
-  const statusLabel: Record<string, string> = {
-    selesai: "Selesai",
-    on_progress: "Progress",
-    pending: "Pending",
-  };
-
-  const statusIcon: Record<string, any> = {
-    selesai: CheckCircle2,
-    on_progress: Clock,
-    pending: Circle,
-  };
-
-  const statusColor: Record<string, string> = {
-    selesai: "text-green-700",
-    on_progress: "text-yellow-700",
-    pending: "text-ink/60",
-  };
-
-  const tanggalFormatted = format(new Date(report.tanggal), "EEEE, d MMMM yyyy", { locale: localeId });
+  const reportDate = parseDateSafe(report.tanggal);
+  const titleDate = Number.isNaN(reportDate.getTime())
+    ? report.tanggal
+    : titleDateFmt.format(reportDate);
+  const tanggalFormatted = Number.isNaN(reportDate.getTime())
+    ? report.tanggal
+    : fullDateFmt.format(reportDate);
 
   const prof = report.profiles;
-  const departemenName = Array.isArray(prof?.departemen) ? prof.departemen[0]?.nama || "-" : prof?.departemen?.nama || "-";
+  const departemenName = Array.isArray(prof?.departemen)
+    ? prof.departemen[0]?.nama || "—"
+    : prof?.departemen?.nama || "—";
+
+  const attendance = getAttendanceMeta(report.attendance);
 
   let reviewedAtFormatted = "";
   if (reviewRow?.reviewed_at) {
-    try {
-      reviewedAtFormatted = format(new Date(reviewRow.reviewed_at), "d MMM yyyy, HH:mm", { locale: localeId });
-    } catch {
-      reviewedAtFormatted = "-";
-    }
+    const revDate = new Date(reviewRow.reviewed_at);
+    reviewedAtFormatted = Number.isNaN(revDate.getTime()) ? "" : reviewDateFmt.format(revDate);
   }
 
+  const reflectionCount =
+    (report.lesson_learned ? 1 : 0) + (report.kendala ? 1 : 0) + (report.catatan ? 1 : 0);
+
   return (
-    <div className="max-w-4xl space-y-6 md:space-y-8">
-      {/* HEADER */}
-      <div className="flex items-center gap-3 md:gap-4 pb-5 md:pb-6 border-b border-brand-primary/25">
-        <Link href={isHrApprover ? "/reviews" : "/report"} className="p-2 hover:bg-ink/[0.05] transition-colors shrink-0">
-          <ArrowLeft size={18} />
-        </Link>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 md:gap-3 mb-1.5 flex-wrap">
-            <span className="mono text-[11px] uppercase tracking-[0.15em] text-brand-primary font-medium">Detail Logbook</span>
-            <div className="h-px w-6 md:w-8 bg-brand-primary/30" />
-            <span className="mono text-[10px] uppercase tracking-[0.2em] text-ink/60 truncate">#{report.id?.slice(0, 8) || "—"}</span>
+    <div className="space-y-4">
+      {/* COMPACT 1-ROW HEADER */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            href={isHrApprover ? "/reviews" : "/report"}
+            aria-label="Kembali"
+            className="w-9 h-9 rounded-full liquid-pill flex items-center justify-center text-ink/75 hover:text-brand-primary transition-colors shrink-0"
+          >
+            <ArrowLeft size={16} />
+          </Link>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-xl sm:text-3xl font-semibold tracking-tight text-ink leading-tight truncate">
+                {titleDate}
+              </h1>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${attendance.pill}`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${attendance.dot}`} />
+                {attendance.label}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-ink/[0.05] text-[10px] font-medium text-ink/60 tabular-nums shrink-0 hidden sm:inline">
+                #{report.id?.slice(0, 8) || "—"}
+              </span>
+            </div>
+            <p className="text-xs text-ink-muted mt-0.5 truncate">Detail logbook harian</p>
           </div>
-          <h1 className="text-2xl md:text-3xl font-light tracking-tight">
-            {format(new Date(report.tanggal), "d MMMM yyyy", {
-              locale: localeId,
-            })}
-          </h1>
         </div>
+
+        {!isHrApprover && (
+          <div className="flex items-center gap-2 shrink-0 pl-12 sm:pl-0">
+            <Link
+              href={`/report/${report.id}/edit`}
+              className="h-[38px] inline-flex items-center gap-1.5 px-4 rounded-full text-xs sm:text-sm font-medium text-ink/80 bg-ink/[0.05] hover:bg-ink/[0.09] border border-ink/10 transition-colors"
+            >
+              <Pencil size={14} />
+              <span>Edit</span>
+            </Link>
+            <Link
+              href={`/report/${report.id}/print`}
+              className="liquid-btn-primary h-[38px] inline-flex items-center gap-1.5 px-4 rounded-full text-xs sm:text-sm font-medium"
+            >
+              <Printer size={14} />
+              <span>Cetak PDF</span>
+            </Link>
+          </div>
+        )}
       </div>
 
-      {/* INFO */}
-      <div>
-        <div className="flex items-center gap-3 mb-4 md:mb-5">
-          <span className="mono text-[11px] uppercase tracking-[0.2em] text-ink/70 font-medium">01 — Informasi</span>
-          <div className="flex-1 h-px bg-brand-primary/30" />
-        </div>
+      {/* 2-COLUMN DESKTOP BENTO */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* LEFT: AKTIVITAS + CATATAN REFLEKSI */}
+        <div className="lg:col-span-7 space-y-4 min-w-0">
+          <section className="liquid-card p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-ink/[0.08]">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-lg bg-brand-primary/10 text-brand-primary flex items-center justify-center shrink-0">
+                  <ListChecks size={14} />
+                </span>
+                <h2 className="text-sm font-semibold text-ink">Aktivitas</h2>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-ink/[0.04] text-[11px] font-medium text-ink/70 tabular-nums">
+                {activities.length} entri
+              </span>
+            </div>
 
-        <div className="border border-brand-primary/25 bg-white/40">
-          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-ink/15">
-            <div className="p-5 md:p-6">
-              <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-2">Nama</p>
-              <p className="text-base md:text-lg font-medium">{prof?.nama || "-"}</p>
-            </div>
-            <div className="p-5 md:p-6">
-              <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-2">Departemen</p>
-              <p className="text-base md:text-lg font-serif italic">{departemenName}</p>
-            </div>
-            <div className="p-5 md:p-6">
-              <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-2">Tanggal</p>
-              <p className="text-base md:text-lg font-serif italic">{tanggalFormatted}</p>
-            </div>
-          </div>
+            {activities.length ? (
+              <div className="space-y-2.5">
+                {activities.map((a: any, idx: number) => {
+                  const meta = statusMeta[a.status] || statusMeta.pending;
+                  const Icon = meta.Icon;
+                  const waktuText = typeof a.waktu === "string" ? a.waktu.slice(0, 5) : "";
 
-          {/* REVIEW STATUS BANNER */}
-          {reviewRow ? (
-            <div className="border-t border-brand-primary/20 bg-green-50/60 px-5 py-3 flex items-center gap-2 flex-wrap">
-              <CheckCircle2 size={14} className="text-green-700 shrink-0" />
-              <span className="mono text-[10px] uppercase tracking-[0.15em] text-green-800 font-medium">Sudah ditinjau</span>
-              <span className="mono text-[10px] text-ink/30">·</span>
-              <span className="mono text-[10px] text-green-800/80">oleh {reviewerName || "HR Approver"}</span>
-              {reviewedAtFormatted && (
-                <>
-                  <span className="mono text-[10px] text-ink/30">·</span>
-                  <span className="mono text-[10px] text-green-800/80">{reviewedAtFormatted}</span>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className="border-t border-brand-primary/20 bg-orange-50/60 px-5 py-3 flex items-center gap-2 flex-wrap">
-              <Clock size={14} className="text-orange-600 shrink-0" />
-              <span className="mono text-[10px] uppercase tracking-[0.15em] text-orange-800 font-medium">Belum ditinjau</span>
-              <span className="mono text-[10px] text-ink/30">·</span>
-              <span className="mono text-[10px] text-orange-800/80">Menunggu review dari HR Approver</span>
-            </div>
-          )}
+                  return (
+                    <div
+                      key={a.id}
+                      className="rounded-2xl bg-ink/[0.03] border border-ink/10 p-3.5 flex items-start gap-3"
+                    >
+                      <span className="w-7 h-7 rounded-lg bg-brand-primary/12 text-brand-primary text-xs font-semibold flex items-center justify-center shrink-0 tabular-nums mt-0.5">
+                        {idx + 1}
+                      </span>
 
-          {/* ACTION BAR — KONDISIONAL PER ROLE */}
-          <div className="flex border-t border-brand-primary/20 divide-x divide-ink/10">
-            {isHrApprover ? (
-              // HR APPROVER → tombol Tandai Ditinjau
-              <ReviewToggleButton reportId={report.id} initialReviewId={reviewRow?.id || null} reviewerName={reviewerName} reviewedAt={reviewedAtFormatted || null} />
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div>
+                            {waktuText && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-ink/[0.05] text-[10px] font-medium text-ink/75 tabular-nums">
+                                <Clock size={10} />
+                                {waktuText}
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${meta.pill}`}
+                          >
+                            <Icon size={10} strokeWidth={2.2} />
+                            {meta.label}
+                          </span>
+                        </div>
+
+                        <p className="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-wrap break-words">
+                          {a.deskripsi}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
-              // INTERN / ADMIN / SUPER ADMIN → Edit + Print
-              <>
-                <Link href={`/report/${report.id}/edit`} className="flex-1 flex items-center justify-center gap-1.5 py-3.5 text-yellow-700 hover:bg-yellow-50 active:bg-yellow-50 transition-colors">
-                  <Pencil size={14} />
-                  <span className="mono text-[11px] uppercase tracking-[0.15em]">Edit</span>
-                </Link>
-                <Link href={`/report/${report.id}/print`} className="flex-1 flex items-center justify-center gap-1.5 py-3.5 bg-brand-primary text-white hover:bg-brand-hover active:bg-brand-hover transition-colors">
-                  <Printer size={14} />
-                  <span className="mono text-[11px] uppercase tracking-[0.15em]">Print PDF</span>
-                </Link>
-              </>
+              <p className="text-center text-sm text-ink-muted py-8">Tidak ada aktivitas tercatat</p>
             )}
-          </div>
-        </div>
-      </div>
+          </section>
 
-      {/* AKTIVITAS */}
-      <div>
-        <div className="flex items-center gap-3 mb-4 md:mb-5">
-          <span className="mono text-[11px] uppercase tracking-[0.2em] text-ink/70 font-medium">02 — Aktivitas</span>
-          <div className="flex-1 h-px bg-brand-primary/30" />
-          <span className="mono text-[11px] uppercase tracking-[0.2em] text-ink/60 shrink-0">{String(activities.length).padStart(2, "0")} entri</span>
-        </div>
+          {reflectionCount > 0 && (
+            <section className="liquid-card p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2 pb-2.5 border-b border-ink/[0.08]">
+                <span className="w-7 h-7 rounded-lg bg-brand-primary/10 text-brand-primary flex items-center justify-center shrink-0">
+                  <StickyNote size={14} />
+                </span>
+                <h2 className="text-sm font-semibold text-ink">Catatan refleksi</h2>
+              </div>
 
-        <div className="border border-brand-primary/25 bg-white/40">
-          <div className="hidden md:grid grid-cols-12 px-5 py-3 border-b border-brand-primary/25 mono text-[10px] uppercase tracking-[0.2em] text-ink/60">
-            <div className="col-span-1">#</div>
-            <div className="col-span-2">Waktu</div>
-            <div className="col-span-7">Deskripsi</div>
-            <div className="col-span-2 text-right">Status</div>
-          </div>
-
-          {activities.length ? (
-            activities.map((a: any, idx: number) => {
-              const Icon = statusIcon[a.status] || Circle;
-              return (
-                <div key={a.id} className="border-b last:border-0 border-ink/10 p-4 md:p-0 md:grid md:grid-cols-12 md:px-5 md:py-4 md:items-center">
-                  <div className="md:hidden space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="mono text-[11px] text-ink/60">#{String(idx + 1).padStart(2, "0")}</span>
-                      <span className={`flex items-center gap-1.5 mono text-[11px] uppercase tracking-[0.15em] ${statusColor[a.status]}`}>
-                        <Icon size={12} strokeWidth={2} />
-                        {statusLabel[a.status]}
-                      </span>
-                    </div>
-                    <div className="flex items-start gap-3">
-                      <span className="mono text-sm shrink-0 mt-0.5">{a.waktu?.slice(0, 5) || "—"}</span>
-                      <div className="h-4 w-px bg-ink/20 mt-0.5 shrink-0" />
-                      <span className="text-sm flex-1 whitespace-pre-wrap">{a.deskripsi}</span>
-                    </div>
+              <div
+                className={`grid grid-cols-1 gap-2.5 ${
+                  reflectionCount >= 2 ? "sm:grid-cols-2" : ""
+                }`}
+              >
+                {report.lesson_learned && (
+                  <div className="rounded-2xl bg-ink/[0.03] border border-ink/10 p-3.5 space-y-1">
+                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-primary">
+                      <Lightbulb size={13} />
+                      <span>Lesson learned</span>
+                    </p>
+                    <p className="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-wrap break-words">
+                      {report.lesson_learned}
+                    </p>
                   </div>
+                )}
 
-                  <div className="hidden md:contents">
-                    <div className="col-span-1 mono text-[11px] text-ink/60">{String(idx + 1).padStart(2, "0")}</div>
-                    <div className="col-span-2 mono text-sm">{a.waktu?.slice(0, 5) || "—"}</div>
-                    <div className="col-span-7 text-sm whitespace-pre-wrap">{a.deskripsi}</div>
-                    <div className="col-span-2 flex justify-end">
-                      <span className={`flex items-center gap-1.5 mono text-[11px] uppercase tracking-[0.15em] ${statusColor[a.status]}`}>
-                        <Icon size={12} strokeWidth={2} />
-                        {statusLabel[a.status]}
-                      </span>
-                    </div>
+                {report.kendala && (
+                  <div className="rounded-2xl bg-ink/[0.03] border border-ink/10 p-3.5 space-y-1">
+                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-700">
+                      <AlertTriangle size={13} />
+                      <span>Challenges / kendala</span>
+                    </p>
+                    <p className="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-wrap break-words">
+                      {report.kendala}
+                    </p>
                   </div>
-                </div>
-              );
-            })
-          ) : (
-            <div className="p-8 text-center mono text-[11px] uppercase tracking-[0.15em] text-ink/60">Tidak ada aktivitas</div>
+                )}
+
+                {report.catatan && (
+                  <div
+                    className={`rounded-2xl bg-ink/[0.03] border border-ink/10 p-3.5 space-y-1 ${
+                      reflectionCount === 3 ? "sm:col-span-2" : ""
+                    }`}
+                  >
+                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-muted">
+                      <StickyNote size={13} />
+                      <span>Catatan lain</span>
+                    </p>
+                    <p className="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-wrap break-words">
+                      {report.catatan}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </section>
           )}
         </div>
-      </div>
 
-      {/* CATATAN */}
-      {(report.kendala || report.lesson_learned || report.catatan) && (
-        <div>
-          <div className="flex items-center gap-3 mb-4 md:mb-5">
-            <span className="mono text-[11px] uppercase tracking-[0.2em] text-ink/70 font-medium">03 — Catatan</span>
-            <div className="flex-1 h-px bg-brand-primary/30" />
-          </div>
+        {/* RIGHT: INFO & STATUS REVIEW + KOMENTAR */}
+        <div className="lg:col-span-5 space-y-4 min-w-0">
+          <section className="liquid-card p-4 sm:p-5 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
+              <div className="rounded-xl bg-ink/[0.04] px-3.5 py-2.5 flex items-center justify-between gap-3 min-w-0">
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-muted shrink-0">
+                  <User size={12} className="text-brand-primary" />
+                  <span>Nama</span>
+                </p>
+                <p className="text-xs sm:text-sm font-semibold text-ink truncate text-right">
+                  {prof?.nama || "—"}
+                </p>
+              </div>
 
-          <div className="border border-brand-primary/25 bg-white/40 divide-y divide-ink/10">
-            {report.lesson_learned && (
-              <div className="p-5 md:p-6">
-                <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60 mb-2">Lesson Learned</p>
-                <p className="text-sm whitespace-pre-wrap">{report.lesson_learned}</p>
+              <div className="rounded-xl bg-ink/[0.04] px-3.5 py-2.5 flex items-center justify-between gap-3 min-w-0">
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-muted shrink-0">
+                  <Building2 size={12} className="text-brand-primary" />
+                  <span>Departemen</span>
+                </p>
+                <p className="text-xs sm:text-sm font-medium text-ink truncate text-right">
+                  {departemenName}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-ink/[0.04] px-3.5 py-2.5 flex items-center justify-between gap-3 sm:col-span-2 lg:col-span-1 min-w-0">
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-muted shrink-0">
+                  <Calendar size={12} className="text-brand-primary" />
+                  <span>Tanggal</span>
+                </p>
+                <p className="text-xs sm:text-sm font-medium text-ink truncate text-right">
+                  {tanggalFormatted}
+                </p>
+              </div>
+            </div>
+
+            {reviewRow ? (
+              <div className="rounded-xl bg-green-50 px-3.5 py-2.5 flex items-start gap-2 text-green-700">
+                <CheckCircle2 size={15} className="shrink-0 mt-0.5" />
+                <div className="min-w-0 text-xs">
+                  <p className="font-semibold">Sudah ditinjau</p>
+                  <p className="opacity-80 mt-0.5">
+                    oleh {reviewerName || "HR Approver"}
+                    {reviewedAtFormatted ? ` · ${reviewedAtFormatted}` : ""}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-orange-50 px-3.5 py-2.5 flex items-start gap-2 text-orange-700">
+                <Clock size={15} className="shrink-0 mt-0.5" />
+                <div className="min-w-0 text-xs">
+                  <p className="font-semibold">Belum ditinjau</p>
+                  <p className="opacity-85 mt-0.5">Menunggu review dari HR Approver</p>
+                </div>
               </div>
             )}
-            {report.kendala && (
-              <div className="p-5 md:p-6">
-                <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60 mb-2">Challenges</p>
-                <p className="text-sm whitespace-pre-wrap">{report.kendala}</p>
+
+            {isHrApprover && (
+              <div className="flex rounded-xl overflow-hidden border border-ink/10">
+                <ReviewToggleButton
+                  reportId={report.id}
+                  initialReviewId={reviewRow?.id || null}
+                  reviewerName={reviewerName}
+                  reviewedAt={reviewedAtFormatted || null}
+                />
               </div>
             )}
-            {report.catatan && (
-              <div className="p-5 md:p-6">
-                <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60 mb-2">Catatan Lain</p>
-                <p className="text-sm whitespace-pre-wrap">{report.catatan}</p>
-              </div>
-            )}
-          </div>
+          </section>
+
+          <CommentsSection
+            reportId={report.id}
+            currentUserId={user.id}
+            currentUserRole={(myProfile as any)?.role || "user"}
+            initialComments={comments as any}
+          />
         </div>
-      )}
-
-      {/* KOMENTAR */}
-      <CommentsSection reportId={report.id} currentUserId={user.id} currentUserRole={(myProfile as any)?.role || "user"} initialComments={comments as any} />
+      </div>
     </div>
   );
 }

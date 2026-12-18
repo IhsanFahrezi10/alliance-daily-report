@@ -1,21 +1,19 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { format, isToday, isYesterday } from "date-fns";
-import { id as localeId } from "date-fns/locale";
 import { toast } from "sonner";
 import {
-  MessagesSquare,
-  Search,
-  Users,
-  Trash2,
-  Copy,
-  Check,
   AlertCircle,
   ArrowDown,
-  Sparkles,
+  Check,
+  Copy,
+  MessagesSquare,
+  Search,
   SmilePlus,
+  Sparkles,
+  Trash2,
+  Users,
   X,
 } from "lucide-react";
 import ChatInput from "./chat-input";
@@ -48,6 +46,31 @@ type Props = {
 
 const QUICK_REACTION_EMOJIS = ["👍", "❤️", "🔥", "😂", "👏", "🚀"];
 
+const dateKeyFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" });
+const timeFmt = new Intl.DateTimeFormat("id-ID", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "Asia/Jakarta",
+});
+const fullDayFmt = new Intl.DateTimeFormat("id-ID", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function formatTimeWIB(dateStr: string): string {
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return "--:--";
+  return timeFmt.format(d).replace(".", ":");
+}
+
 export default function ChatRoom({
   initialMessages,
   interns,
@@ -55,40 +78,80 @@ export default function ChatRoom({
   currentUserName,
   initialNeedsSetup = false,
 }: Props) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
   const [needsSetup, setNeedsSetup] = useState(initialNeedsSetup);
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearchMobile, setShowSearchMobile] = useState(false);
   const [showMembersMobile, setShowMembersMobile] = useState(false);
+  const [showMembersDesktop, setShowMembersDesktop] = useState(true);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
   const [activeMessageAction, setActiveMessageAction] = useState<string | null>(null);
+  const [insertSignal, setInsertSignal] = useState<{ id: number; text: string } | null>(null);
+
+  const [dayKeys] = useState(() => {
+    const now = new Date();
+    const today = dateKeyFmt.format(now);
+    const yesterday = dateKeyFmt.format(new Date(now.getTime() - 86400000));
+    return { today, yesterday };
+  });
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const internsRef = useRef(interns);
 
-  // Map interns by name for fast mention lookup
-  const internNames = useMemo(
-    () => new Set(interns.map((i) => i.nama.toLowerCase())),
-    [interns]
-  );
+  useEffect(() => {
+    internsRef.current = interns;
+  }, [interns]);
 
-  // Auto scroll to bottom
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  // Compiled regex for accurate @mention (longest names first) + URL detection
+  const tokenRegex = useMemo(() => {
+    const names = [...interns]
+      .map((i) => i.nama.trim())
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length)
+      .map(escapeRegExp);
+
+    if (!names.length) {
+      return /(https?:\/\/[^\s]+)/g;
+    }
+    return new RegExp(
+      `(@(?:${names.join("|")})(?=$|[\\s.,!?;:()\\[\\]]))|(https?:\\/\\/[^\\s]+)`,
+      "gi"
+    );
+  }, [interns]);
+
+  const meMentionRegex = useMemo(() => {
+    const trimmed = currentUserName.trim();
+    if (!trimmed) return null;
+    return new RegExp(`@${escapeRegExp(trimmed)}(?=$|[\\s.,!?;:()\\[\\]])`, "i");
+  }, [currentUserName]);
+
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
     messagesEndRef.current?.scrollIntoView({ behavior });
+  };
+
+  const isNearBottom = () => {
+    const el = containerRef.current;
+    if (!el) return true;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 140;
   };
 
   useEffect(() => {
     scrollToBottom("auto");
   }, []);
 
-  // Detect if user is scrolled up
   const handleScroll = () => {
-    const el = containerRef.current;
-    if (!el) return;
-    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    setShowScrollBottom(!isNearBottom);
+    setShowScrollBottom(!isNearBottom());
   };
 
   // Realtime subscription + polling fallback
@@ -98,14 +161,15 @@ export default function ChatRoom({
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "intern_messages" },
-        async (payload: any) => {
+        (payload: any) => {
           const newRow = payload.new;
           if (!newRow || newRow.deleted_at) return;
 
+          const shouldScroll = isNearBottom() || newRow.user_id === currentUserId;
           setMessages((prev) => {
             if (prev.some((m) => m.id === newRow.id)) return prev;
 
-            const author = interns.find((i) => i.id === newRow.user_id);
+            const author = internsRef.current.find((i) => i.id === newRow.user_id);
             const enriched: ChatMessage = {
               ...newRow,
               author: author
@@ -121,7 +185,9 @@ export default function ChatRoom({
             };
             return [...prev, enriched];
           });
-          setTimeout(() => scrollToBottom(), 50);
+          if (shouldScroll) {
+            setTimeout(() => scrollToBottom(), 50);
+          }
         }
       )
       .on(
@@ -130,8 +196,14 @@ export default function ChatRoom({
         (payload: any) => {
           const updated = payload.new;
           if (!updated) return;
+          if (updated.deleted_at) {
+            setMessages((prev) => prev.filter((m) => m.id !== updated.id));
+            return;
+          }
           setMessages((prev) =>
-            prev.map((m) => (m.id === updated.id ? { ...m, ...updated } : m))
+            prev.map((m) =>
+              m.id === updated.id ? { ...m, ...updated, author: m.author } : m
+            )
           );
         }
       )
@@ -146,15 +218,19 @@ export default function ChatRoom({
       )
       .on("broadcast", { event: "new_message" }, ({ payload }: any) => {
         if (!payload) return;
+        const shouldScroll = isNearBottom() || payload.user_id === currentUserId;
         setMessages((prev) => {
           if (prev.some((m) => m.id === payload.id)) return prev;
           return [...prev, payload];
         });
-        setTimeout(() => scrollToBottom(), 50);
+        if (shouldScroll) {
+          setTimeout(() => scrollToBottom(), 50);
+        }
       })
       .subscribe();
 
-    // Polling interval fallback
+    channelRef.current = channel;
+
     const pollInterval = setInterval(async () => {
       try {
         const res = await fetch("/api/chat/messages");
@@ -173,17 +249,19 @@ export default function ChatRoom({
           });
         }
       } catch {
-        // ignore
+        // ignore background poll error
       }
     }, 8000);
 
     return () => {
+      if (channelRef.current === channel) {
+        channelRef.current = null;
+      }
       supabase.removeChannel(channel);
       clearInterval(pollInterval);
     };
-  }, [supabase, interns]);
+  }, [supabase, currentUserId]);
 
-  // Send message handler
   const handleSendMessage = async (content: string, mentions: string[]): Promise<boolean> => {
     const tempId = `temp-${Date.now()}`;
     const myProfile = interns.find((i) => i.id === currentUserId);
@@ -233,14 +311,13 @@ export default function ChatRoom({
       );
 
       try {
-        const channel = supabase.channel("intern-chat-room");
-        await channel.send({
+        await channelRef.current?.send({
           type: "broadcast",
           event: "new_message",
           payload: confirmedMsg,
         });
       } catch {
-        // best-effort
+        // best-effort broadcast
       }
 
       return true;
@@ -251,13 +328,14 @@ export default function ChatRoom({
     }
   };
 
-  // Toggle emoji reaction
   const handleReaction = async (messageId: string, emoji: string) => {
     setActiveMessageAction(null);
 
+    let prevReactions: Record<string, string[]> | undefined;
     setMessages((prev) =>
       prev.map((msg) => {
         if (msg.id !== messageId) return msg;
+        prevReactions = msg.reactions;
         const currentReactions = { ...(msg.reactions || {}) };
         const users = [...(currentReactions[emoji] || [])];
         const idx = users.indexOf(currentUserId);
@@ -275,6 +353,12 @@ export default function ChatRoom({
       })
     );
 
+    const rollback = () => {
+      setMessages((prev) =>
+        prev.map((msg) => (msg.id === messageId ? { ...msg, reactions: prevReactions } : msg))
+      );
+    };
+
     try {
       const res = await fetch("/api/chat/react", {
         method: "POST",
@@ -282,37 +366,50 @@ export default function ChatRoom({
         body: JSON.stringify({ messageId, emoji }),
       });
       if (!res.ok) {
+        rollback();
         const err = await res.json();
         toast.error(err.error || "Gagal memberi reaksi");
       }
     } catch {
-      // rollback handled on next fetch
+      rollback();
+      toast.error("Gagal terhubung ke server");
     }
   };
 
-  // Delete message handler
   const handleDeleteMessage = async (messageId: string) => {
     setActiveMessageAction(null);
     if (!window.confirm("Hapus pesan ini?")) return;
 
+    const deletedMsg = messages.find((m) => m.id === messageId);
     setMessages((prev) => prev.filter((m) => m.id !== messageId));
+
+    const restore = () => {
+      if (!deletedMsg) return;
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === deletedMsg.id)) return prev;
+        return [...prev, deletedMsg].sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
+      });
+    };
 
     try {
       const res = await fetch(`/api/chat/messages?id=${messageId}`, {
         method: "DELETE",
       });
       if (!res.ok) {
+        restore();
         const err = await res.json();
         toast.error(err.error || "Gagal menghapus pesan");
       } else {
         toast.success("Pesan dihapus");
       }
     } catch {
+      restore();
       toast.error("Gagal terhubung ke server");
     }
   };
 
-  // Copy SQL script to clipboard
   const handleCopySql = async () => {
     const sql = `-- Jalankan di Supabase SQL Editor
 CREATE TABLE IF NOT EXISTS public.intern_messages (
@@ -332,60 +429,78 @@ CREATE POLICY "Interns can insert chat messages" ON public.intern_messages FOR I
 CREATE POLICY "Interns can delete own messages" ON public.intern_messages FOR DELETE USING (auth.uid() = user_id OR EXISTS (SELECT 1 FROM public.profiles WHERE profiles.id = auth.uid() AND profiles.role = 'super_admin'));
 ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
 
-    await navigator.clipboard.writeText(sql);
-    setCopiedSql(true);
-    toast.success("Query SQL disalin ke clipboard!");
-    setTimeout(() => setCopiedSql(false), 2500);
+    try {
+      await navigator.clipboard.writeText(sql);
+      setCopiedSql(true);
+      toast.success("Query SQL disalin ke clipboard");
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedSql(false), 2500);
+    } catch {
+      toast.error("Gagal menyalin query SQL");
+    }
   };
 
-  // Render message text with highlighted mentions & links
-  const renderMessageContent = (text: string) => {
-    const parts = text.split(/(@[\w\s.-]+|https?:\/\/[^\s]+)/g);
+  const renderMessageContent = (text: string, inOwnBubble: boolean): ReactNode => {
+    const nodes: ReactNode[] = [];
+    const re = new RegExp(tokenRegex.source, tokenRegex.flags);
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    let keyIdx = 0;
 
-    return parts.map((part, idx) => {
-      if (part.startsWith("@")) {
-        const cleanName = part.slice(1).trim();
-        const isInternName = internNames.has(cleanName.toLowerCase());
-        const isMe = cleanName.toLowerCase() === currentUserName.toLowerCase();
-
-        if (isInternName) {
-          return (
-            <span
-              key={idx}
-              className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold mr-0.5 transition-colors ${
-                isMe
-                  ? "bg-brand-accent/25 text-brand-deep border border-brand-accent/40 font-bold"
-                  : "bg-brand-primary/10 text-brand-primary border border-brand-primary/20"
-              }`}
-            >
-              {part}
-            </span>
-          );
-        }
+    while ((match = re.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        nodes.push(<span key={`t-${keyIdx++}`}>{text.slice(lastIndex, match.index)}</span>);
       }
+      const token = match[0];
 
-      if (part.startsWith("http://") || part.startsWith("https://")) {
-        return (
+      if (token.startsWith("@")) {
+        const cleanName = token.slice(1).toLowerCase();
+        const isMe = cleanName === currentUserName.trim().toLowerCase();
+        nodes.push(
+          <span
+            key={`m-${keyIdx++}`}
+            className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-xs font-semibold ${
+              inOwnBubble
+                ? "bg-white/20 text-white"
+                : isMe
+                  ? "bg-amber-500/20 text-amber-800 dark:text-amber-200 ring-1 ring-amber-500/35"
+                  : "bg-brand-primary/12 text-brand-primary"
+            }`}
+          >
+            {token}
+          </span>
+        );
+      } else {
+        nodes.push(
           <a
-            key={idx}
-            href={part}
+            key={`u-${keyIdx++}`}
+            href={token}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-brand-accent underline hover:text-brand-primary break-all"
+            className={`underline break-all ${
+              inOwnBubble
+                ? "text-white hover:opacity-85"
+                : "text-brand-primary hover:opacity-80"
+            }`}
           >
-            {part}
+            {token}
           </a>
         );
       }
 
-      return <span key={idx}>{part}</span>;
-    });
+      lastIndex = re.lastIndex;
+    }
+
+    if (lastIndex < text.length) {
+      nodes.push(<span key={`t-${keyIdx++}`}>{text.slice(lastIndex)}</span>);
+    }
+
+    return nodes.length > 0 ? nodes : text;
   };
 
-  // Filter messages by search query
   const filteredMessages = useMemo(() => {
-    if (!searchQuery.trim()) return messages;
-    const q = searchQuery.toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return messages;
     return messages.filter(
       (m) =>
         m.content.toLowerCase().includes(q) ||
@@ -393,74 +508,82 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
     );
   }, [messages, searchQuery]);
 
-  // Group messages by date
   const groupedMessages = useMemo(() => {
-    const groups: { dateLabel: string; items: ChatMessage[] }[] = [];
-    filteredMessages.forEach((msg) => {
+    const groups: { dateKey: string; dateLabel: string; items: ChatMessage[] }[] = [];
+    for (const msg of filteredMessages) {
       const d = new Date(msg.created_at);
-      let dateLabel = format(d, "EEEE, d MMMM yyyy", { locale: localeId });
-      if (isToday(d)) {
-        dateLabel = "Hari Ini";
-      } else if (isYesterday(d)) {
-        dateLabel = "Kemarin";
-      }
+      const valid = !Number.isNaN(d.getTime());
+      const dateKey = valid ? dateKeyFmt.format(d) : "unknown";
+      let dateLabel = valid ? fullDayFmt.format(d) : "Tanggal tidak diketahui";
+      if (dateKey === dayKeys.today) dateLabel = "Hari Ini";
+      else if (dateKey === dayKeys.yesterday) dateLabel = "Kemarin";
 
       const lastGroup = groups[groups.length - 1];
-      if (lastGroup && lastGroup.dateLabel === dateLabel) {
+      if (lastGroup && lastGroup.dateKey === dateKey) {
         lastGroup.items.push(msg);
       } else {
-        groups.push({ dateLabel, items: [msg] });
+        groups.push({ dateKey, dateLabel, items: [msg] });
       }
-    });
+    }
     return groups;
-  }, [filteredMessages]);
+  }, [filteredMessages, dayKeys]);
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-12rem)] sm:h-[calc(100dvh-13.5rem)] md:h-[calc(100vh-14.5rem)] border border-brand-primary/25 bg-white/40 overflow-hidden shadow-sm relative">
+    <div className="liquid-card flex flex-col h-[calc(100dvh-11.25rem)] sm:h-[calc(100dvh-11.75rem)] md:h-[calc(100dvh-12.25rem)] min-h-[460px] overflow-hidden relative">
       {/* HEADER */}
-      <div className="px-3 sm:px-5 py-2.5 sm:py-3 border-b border-brand-primary/25 bg-paper/90 backdrop-blur-sm flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div className="w-8 h-8 sm:w-9 sm:h-9 bg-brand-primary text-white flex items-center justify-center shrink-0">
-            <MessagesSquare size={17} />
+      <div className="px-3.5 sm:px-4 py-2.5 border-b border-ink/10 bg-paper flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-brand-primary text-white flex items-center justify-center shrink-0 shadow-sm">
+            <MessagesSquare size={15} />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <h2 className="text-xs sm:text-base font-semibold truncate leading-tight">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-ink truncate leading-tight">
                 Chat Global Intern
               </h2>
-              <span className="mono text-[8px] sm:text-[9px] uppercase tracking-[0.12em] bg-emerald-500/15 text-emerald-700 px-1.5 py-0.2 font-bold shrink-0 flex items-center gap-1">
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-semibold shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 Live
               </span>
             </div>
-            <p className="mono text-[9px] sm:text-[10px] uppercase tracking-[0.1em] text-ink/50 truncate mt-0.5 hidden xs:block">
-              {interns.length} rekan intern · Tag pakai @ · Kirim emot
+            <p className="text-[11px] text-ink-muted truncate hidden sm:block">
+              {interns.length} rekan intern · Tag pakai @ · Kirim reaksi emoji
             </p>
           </div>
         </div>
 
-        {/* Actions: Search & Toggle members list */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Desktop Search bar */}
-          <div className="relative hidden md:block w-48 lg:w-56">
-            <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink/40" />
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="relative hidden md:block w-52 lg:w-64">
+            <Search
+              size={13}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/40"
+            />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari pesan..."
-              className="w-full pl-7 pr-3 py-1 text-xs bg-white/70 border border-brand-primary/20 focus:border-brand-primary focus:outline-none placeholder:text-ink/40"
+              className="w-full h-[34px] pl-8 pr-8 text-xs rounded-full bg-ink/[0.04] border border-ink/12 text-ink focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 placeholder:text-ink/35 transition-all"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Hapus pencarian"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink/50 hover:text-ink"
+              >
+                <X size={12} />
+              </button>
+            )}
           </div>
 
-          {/* Mobile Search Toggle Button */}
           <button
             type="button"
-            onClick={() => setShowSearchMobile(!showSearchMobile)}
-            className={`p-2 border border-brand-primary/25 transition-colors md:hidden ${
+            onClick={() => setShowSearchMobile((v) => !v)}
+            className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors md:hidden ${
               showSearchMobile || searchQuery
                 ? "bg-brand-primary text-white"
-                : "bg-paper text-ink/70 hover:bg-brand-primary/10"
+                : "bg-ink/[0.05] border border-ink/10 text-ink/75 hover:bg-ink/[0.09]"
             }`}
             title="Cari pesan"
             aria-label="Cari pesan"
@@ -468,44 +591,64 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
             <Search size={14} />
           </button>
 
-          {/* Toggle Members Button */}
+          {/* Toggle mobile/tablet drawer */}
           <button
             type="button"
-            onClick={() => setShowMembersMobile(!showMembersMobile)}
-            className={`p-1.5 sm:p-2 border border-brand-primary/25 transition-colors flex items-center gap-1.5 mono text-[10px] uppercase tracking-[0.1em] ${
+            onClick={() => setShowMembersMobile((v) => !v)}
+            aria-pressed={showMembersMobile}
+            className={`lg:hidden inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-full text-xs font-medium transition-colors ${
               showMembersMobile
-                ? "bg-brand-primary text-white"
-                : "bg-paper hover:bg-brand-primary/10 text-ink/70"
+                ? "bg-brand-primary text-white shadow-sm"
+                : "bg-ink/[0.05] border border-ink/10 text-ink/80 hover:bg-ink/[0.09]"
             }`}
-            title="Daftar Teman Intern"
+            title="Daftar rekan intern"
           >
-            <Users size={14} />
-            <span className="hidden sm:inline">{interns.length} Teman</span>
-            <span className="sm:hidden font-bold">{interns.length}</span>
+            <Users size={13} />
+            <span className="tabular-nums">{interns.length}</span>
+          </button>
+
+          {/* Toggle desktop docked panel */}
+          <button
+            type="button"
+            onClick={() => setShowMembersDesktop((v) => !v)}
+            aria-pressed={showMembersDesktop}
+            className={`hidden lg:inline-flex items-center justify-center gap-1.5 h-[34px] px-3 rounded-full text-xs font-medium transition-colors ${
+              showMembersDesktop
+                ? "bg-brand-primary/12 text-brand-primary border border-brand-primary/25"
+                : "bg-ink/[0.05] border border-ink/10 text-ink/80 hover:bg-ink/[0.09]"
+            }`}
+            title="Tampilkan / sembunyikan daftar rekan"
+          >
+            <Users size={13} />
+            <span className="tabular-nums">{interns.length} Teman</span>
           </button>
         </div>
       </div>
 
-      {/* MOBILE SEARCH BAR (Expandable) */}
+      {/* MOBILE SEARCH BAR */}
       {showSearchMobile && (
-        <div className="md:hidden p-2 bg-paper border-b border-brand-primary/20 flex items-center gap-2 shrink-0">
+        <div className="md:hidden px-3 py-2 bg-paper border-b border-ink/10 flex items-center gap-2 shrink-0">
           <div className="relative flex-1">
-            <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink/40" />
+            <Search
+              size={13}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/40"
+            />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Ketik kata kunci pesan..."
               autoFocus
-              className="w-full pl-7 pr-8 py-1.5 text-xs bg-white border border-brand-primary/25 focus:border-brand-primary focus:outline-none placeholder:text-ink/40"
+              className="w-full h-[34px] pl-8 pr-8 text-xs rounded-full bg-ink/[0.04] border border-ink/12 text-ink focus:border-brand-primary focus:outline-none placeholder:text-ink/35"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-ink/40 hover:text-ink p-0.5"
+                aria-label="Hapus pencarian"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink/50 hover:text-ink"
               >
-                <X size={12} />
+                <X size={13} />
               </button>
             )}
           </div>
@@ -515,7 +658,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
               setShowSearchMobile(false);
               setSearchQuery("");
             }}
-            className="p-1.5 text-ink/60 hover:text-ink text-xs mono uppercase"
+            className="px-2.5 py-1.5 rounded-full text-xs font-medium text-ink-muted hover:text-ink hover:bg-ink/[0.06] shrink-0"
           >
             Tutup
           </button>
@@ -524,94 +667,87 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
 
       {/* SETUP WARNING BANNER */}
       {needsSetup && (
-        <div className="bg-amber-500/10 border-b border-amber-500/30 px-3 sm:px-5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
-          <div className="flex items-start gap-2 text-xs text-amber-900">
-            <AlertCircle size={15} className="text-amber-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-xs">Setup Database Diperlukan</p>
-              <p className="text-ink/70 text-[11px] mt-0.5 leading-tight">
-                Tabel <code className="mono bg-white/80 px-1 py-0.2">intern_messages</code> belum
-                ada di Supabase. Jalankan query setup di Supabase SQL Editor.
-              </p>
-            </div>
+        <div className="bg-amber-500/12 border-b border-amber-500/25 px-3.5 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+          <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
+            <AlertCircle size={15} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-[11px] leading-relaxed">
+              <strong className="font-semibold">Setup diperlukan:</strong> tabel{" "}
+              <code className="px-1 py-0.5 rounded bg-ink/[0.08] font-mono text-[10px]">
+                intern_messages
+              </code>{" "}
+              belum ada di Supabase.
+            </p>
           </div>
           <button
             type="button"
             onClick={handleCopySql}
-            className="flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 mono text-[10px] uppercase tracking-[0.12em] shrink-0 transition-colors w-full sm:w-auto"
+            className="inline-flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-full px-3.5 py-1.5 text-xs font-medium shrink-0 transition-colors"
           >
             {copiedSql ? (
               <>
-                <Check size={12} /> Tersalin
+                <Check size={12} />
+                <span>Tersalin</span>
               </>
             ) : (
               <>
-                <Copy size={12} /> Salin Query SQL
+                <Copy size={12} />
+                <span>Salin SQL</span>
               </>
             )}
           </button>
         </div>
       )}
 
-      {/* BODY: MESSAGES STREAM + MEMBERS DRAWER */}
+      {/* BODY: MESSAGES + DOCKED/DRAWER MEMBERS */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
-        {/* Messages Stream */}
         <div
           ref={containerRef}
           onScroll={handleScroll}
           onClick={() => setActiveMessageAction(null)}
-          className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-5 space-y-4 sm:space-y-5"
+          className="flex-1 min-w-0 overflow-y-auto px-3.5 py-3 sm:px-5 sm:py-3.5 space-y-4"
         >
-          {/* Welcome Card */}
-          <div className="border border-dashed border-brand-primary/25 bg-brand-primary/[0.02] p-3 sm:p-4 text-center max-w-md mx-auto">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-brand-primary/10 text-brand-primary flex items-center justify-center mx-auto mb-1.5">
-              <Sparkles size={15} />
-            </div>
-            <p className="mono text-[10px] sm:text-[11px] uppercase tracking-[0.15em] text-brand-primary font-semibold">
-              Selamat datang di Ruang Obrolan Intern
-            </p>
-            <p className="text-[11px] sm:text-xs text-ink/70 mt-1 leading-relaxed">
-              Ruang santai & diskusi bebas untuk sesama anak magang Maganghub. Ketik{" "}
-              <strong className="text-brand-primary">@</strong> untuk tag teman dan pilih emot untuk kirim reaksi!
+          {/* Compact Welcome Strip */}
+          <div className="rounded-2xl bg-brand-primary/[0.06] border border-brand-primary/15 px-3.5 py-2.5 flex items-center justify-center gap-2 text-center max-w-lg mx-auto">
+            <Sparkles size={14} className="text-brand-primary shrink-0" />
+            <p className="text-[11px] sm:text-xs text-ink-muted leading-snug">
+              Ketik <strong className="text-brand-primary">@</strong> untuk tag teman dan ketuk
+              pesan untuk memberi reaksi emoji.
             </p>
           </div>
 
           {/* Grouped Messages */}
           {groupedMessages.map((group) => (
-            <div key={group.dateLabel} className="space-y-3 sm:space-y-4">
+            <div key={group.dateKey} className="space-y-3">
               {/* Date divider */}
-              <div className="flex items-center gap-2.5 my-3">
-                <div className="flex-1 h-px bg-brand-primary/20" />
-                <span className="mono text-[9px] sm:text-[10px] uppercase tracking-[0.15em] text-ink/50 bg-paper px-2 py-0.5 border border-brand-primary/15 shrink-0">
+              <div className="flex items-center gap-3 my-1.5">
+                <div className="flex-1 h-px bg-ink/10" />
+                <span className="rounded-full bg-ink/[0.05] text-ink-muted px-2.5 py-0.5 text-[10px] font-medium shrink-0">
                   {group.dateLabel}
                 </span>
-                <div className="flex-1 h-px bg-brand-primary/20" />
+                <div className="flex-1 h-px bg-ink/10" />
               </div>
 
-              {/* Messages list */}
               {group.items.map((msg) => {
                 const isMe = msg.user_id === currentUserId;
                 const authorName = msg.author?.nama || "Anak Intern";
                 const authorDept = msg.author?.departemen?.nama || "Magang";
                 const initial = authorName.charAt(0).toUpperCase();
                 const avatar = msg.author?.avatar_url;
-                const timeStr = format(new Date(msg.created_at), "HH:mm");
+                const timeStr = formatTimeWIB(msg.created_at);
                 const isActionActive = activeMessageAction === msg.id;
-
-                const amIMentioned =
-                  msg.content.includes(`@${currentUserName}`) && !isMe;
+                const amIMentioned = Boolean(!isMe && meMentionRegex?.test(msg.content));
 
                 return (
                   <div
                     key={msg.id}
-                    className={`flex items-start gap-2 sm:gap-2.5 group/msg ${
+                    className={`flex items-start gap-2.5 group/msg ${
                       isMe ? "flex-row-reverse" : "flex-row"
                     }`}
                   >
                     {/* Avatar */}
                     <div className="shrink-0 mt-0.5">
                       {avatar ? (
-                        <div className="w-7 h-7 sm:w-8 sm:h-8 overflow-hidden border border-brand-primary/25">
+                        <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-ink/10">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={avatar}
@@ -621,8 +757,10 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
                         </div>
                       ) : (
                         <div
-                          className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center text-xs font-semibold text-white ${
-                            isMe ? "bg-brand-deep" : "bg-brand-primary"
+                          className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold ${
+                            isMe
+                              ? "bg-brand-primary text-white"
+                              : "bg-brand-primary/12 text-brand-primary"
                           }`}
                         >
                           {initial}
@@ -632,63 +770,63 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
 
                     {/* Bubble Container */}
                     <div
-                      className={`max-w-[86%] sm:max-w-[74%] space-y-1 ${
-                        isMe ? "items-end text-right" : "items-start text-left"
+                      className={`max-w-[85%] sm:max-w-[74%] flex flex-col gap-0.5 ${
+                        isMe ? "items-end" : "items-start"
                       }`}
                     >
-                      {/* Meta: Name + Dept + Time */}
+                      {/* Meta */}
                       <div
-                        className={`flex items-center gap-1.5 sm:gap-2 flex-wrap ${
+                        className={`flex items-center gap-1.5 flex-wrap ${
                           isMe ? "justify-end" : "justify-start"
                         }`}
                       >
-                        <span className="text-[11px] sm:text-xs font-semibold text-ink">
+                        <span className="text-[11px] font-semibold text-ink">
                           {isMe ? "Kamu" : authorName}
                         </span>
-                        <span className="mono text-[8px] sm:text-[9px] uppercase tracking-[0.1em] text-ink/50 bg-ink/[0.04] px-1.5 py-0.2 border border-ink/10">
+                        <span className="rounded-full bg-ink/[0.05] text-ink-muted px-1.5 py-0.5 text-[9px] font-medium">
                           {authorDept}
                         </span>
-                        <span className="mono text-[9px] sm:text-[10px] text-ink/40">{timeStr}</span>
+                        <span className="text-[10px] text-ink-muted tabular-nums">{timeStr}</span>
                         {msg.isPending && (
-                          <span className="mono text-[8px] sm:text-[9px] text-amber-600 animate-pulse">
+                          <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400 animate-pulse">
                             Mengirim...
                           </span>
                         )}
 
-                        {/* Mobile Action Toggle Button (Touch Friendly) */}
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             setActiveMessageAction(isActionActive ? null : msg.id);
                           }}
-                          className="sm:hidden text-ink/30 hover:text-ink/70 p-0.5 rounded transition-colors"
+                          className="sm:hidden text-ink/40 hover:text-ink p-0.5 rounded-full transition-colors"
                           title="Beri reaksi atau opsi"
+                          aria-label="Opsi pesan"
                         >
                           <SmilePlus size={13} />
                         </button>
                       </div>
 
-                      {/* Bubble with Text */}
+                      {/* Message Bubble */}
                       <div
                         onClick={(e) => {
                           e.stopPropagation();
                           setActiveMessageAction(isActionActive ? null : msg.id);
                         }}
-                        className={`relative p-2.5 sm:p-3 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words border transition-all ${
+                        className={`relative px-3.5 py-2 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words transition-all cursor-pointer ${
                           isMe
-                            ? "bg-brand-primary text-white border-brand-primary shadow-sm"
+                            ? "bg-brand-primary text-white rounded-2xl rounded-tr-md shadow-sm"
                             : amIMentioned
-                            ? "bg-brand-accent/10 border-brand-accent text-ink ring-1 ring-brand-accent/30"
-                            : "bg-white border-brand-primary/20 text-ink shadow-sm"
+                              ? "bg-amber-500/12 border border-amber-500/35 text-ink rounded-2xl rounded-tl-md"
+                              : "bg-ink/[0.05] border border-ink/10 text-ink rounded-2xl rounded-tl-md"
                         }`}
                       >
-                        {renderMessageContent(msg.content)}
+                        {renderMessageContent(msg.content, isMe)}
 
-                        {/* Reaction / Action Bar (Hover on desktop, Click/Touch on mobile) */}
+                        {/* Reaction / Action Bar */}
                         <div
-                          className={`absolute top-0 -translate-y-1/2 transition-all bg-paper border border-brand-primary/30 shadow-lg px-1.5 py-0.5 flex items-center gap-1 z-10 ${
-                            isMe ? "left-2" : "right-2"
+                          className={`absolute top-0 -translate-y-1/2 transition-all bg-paper border border-ink/12 rounded-full shadow-[var(--popover-shadow)] px-2 py-0.5 flex items-center gap-0.5 z-10 ${
+                            isMe ? "left-1" : "right-1"
                           } ${
                             isActionActive
                               ? "opacity-100 scale-100 pointer-events-auto"
@@ -703,7 +841,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
                                 e.stopPropagation();
                                 handleReaction(msg.id, emoji);
                               }}
-                              className="text-xs sm:text-sm hover:scale-130 active:scale-130 transition-transform p-1"
+                              className="text-sm hover:scale-125 active:scale-110 transition-transform p-1 rounded-full"
                               title={`Beri reaksi ${emoji}`}
                             >
                               {emoji}
@@ -716,8 +854,9 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
                                 e.stopPropagation();
                                 handleDeleteMessage(msg.id);
                               }}
-                              className="text-ink/40 hover:text-red-600 active:text-red-600 p-1 ml-0.5 border-l border-ink/20 pl-1.5"
+                              className="text-ink/50 hover:text-red-600 dark:hover:text-red-400 p-1.5 ml-0.5 border-l border-ink/12 pl-2 rounded-r-full transition-colors"
                               title="Hapus pesan"
+                              aria-label="Hapus pesan"
                             >
                               <Trash2 size={13} />
                             </button>
@@ -728,7 +867,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
                       {/* Reactions Chips */}
                       {msg.reactions && Object.keys(msg.reactions).length > 0 && (
                         <div
-                          className={`flex items-center gap-1 sm:gap-1.5 flex-wrap pt-0.5 ${
+                          className={`flex items-center gap-1 flex-wrap pt-0.5 ${
                             isMe ? "justify-end" : "justify-start"
                           }`}
                         >
@@ -744,15 +883,15 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
                                   e.stopPropagation();
                                   handleReaction(msg.id, emoji);
                                 }}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-full border transition-colors ${
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-full border transition-colors ${
                                   hasReacted
-                                    ? "bg-brand-primary/15 border-brand-primary text-brand-primary font-medium"
-                                    : "bg-white/80 border-ink/20 text-ink/70 hover:bg-brand-primary/10"
+                                    ? "bg-brand-primary/15 border-brand-primary/40 text-brand-primary font-semibold"
+                                    : "bg-ink/[0.04] border-ink/12 text-ink/80 hover:bg-ink/[0.08]"
                                 }`}
                                 title={`${users.length} orang`}
                               >
                                 <span>{emoji}</span>
-                                <span className="mono text-[10px]">{users.length}</span>
+                                <span className="text-[10px] tabular-nums">{users.length}</span>
                               </button>
                             );
                           })}
@@ -766,12 +905,18 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
           ))}
 
           {filteredMessages.length === 0 && (
-            <div className="p-8 sm:p-12 text-center text-ink/40 space-y-2">
-              <MessagesSquare size={30} className="mx-auto text-ink/20" />
-              <p className="mono text-xs uppercase tracking-[0.15em]">
+            <div className="p-10 text-center space-y-2">
+              <div className="w-11 h-11 rounded-2xl bg-ink/[0.05] text-ink/35 flex items-center justify-center mx-auto">
+                <MessagesSquare size={20} />
+              </div>
+              <p className="text-sm font-semibold text-ink">
                 {searchQuery ? "Tidak ada pesan yang cocok" : "Belum ada pesan"}
               </p>
-              <p className="text-xs text-ink/50">Jadilah yang pertama menyapa rekan magang!</p>
+              <p className="text-xs text-ink-muted">
+                {searchQuery
+                  ? "Coba gunakan kata kunci lain."
+                  : "Jadilah yang pertama menyapa rekan magang!"}
+              </p>
             </div>
           )}
 
@@ -783,36 +928,47 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
           <button
             type="button"
             onClick={() => scrollToBottom()}
-            className="absolute bottom-4 right-4 sm:right-6 bg-brand-primary text-white p-2 shadow-lg border border-white/20 hover:bg-brand-hover transition-colors z-20 rounded-full sm:rounded-none"
+            className={`liquid-btn-primary absolute bottom-3.5 right-3.5 ${
+              showMembersDesktop ? "lg:right-[17rem] xl:right-[19rem]" : "sm:right-5"
+            } w-9 h-9 rounded-full flex items-center justify-center shadow-[var(--popover-shadow)] z-20`}
             title="Lihat pesan terbaru"
+            aria-label="Lihat pesan terbaru"
           >
             <ArrowDown size={15} />
           </button>
         )}
 
-        {/* Mobile Backdrop Overlay when Members drawer is open */}
+        {/* Mobile/Tablet Backdrop */}
         {showMembersMobile && (
           <div
-            className="fixed inset-0 bg-ink/50 z-40 md:hidden backdrop-blur-xs transition-opacity"
+            className="fixed inset-0 bg-ink/40 z-40 lg:hidden transition-opacity"
             onClick={() => setShowMembersMobile(false)}
           />
         )}
 
-        {/* Members Sidebar (Drawer on mobile, split panel on desktop) */}
+        {/* Mobile/Tablet Drawer */}
         {showMembersMobile && (
-          <div className="fixed inset-y-0 right-0 z-50 md:relative md:z-auto h-full shadow-2xl md:shadow-none animate-slide-left md:animate-none">
+          <div className="fixed inset-y-0 right-0 z-50 lg:hidden h-full shadow-[var(--popover-shadow)]">
             <InternMembersList
               interns={interns}
               currentUserId={currentUserId}
               onClose={() => setShowMembersMobile(false)}
               onTagIntern={(intern) => {
                 setShowMembersMobile(false);
-                const el = document.querySelector("textarea") as HTMLTextAreaElement | null;
-                if (el) {
-                  el.value = `${el.value ? el.value + " " : ""}@${intern.nama} `;
-                  el.focus();
-                  el.dispatchEvent(new Event("input", { bubbles: true }));
-                }
+                setInsertSignal({ id: Date.now(), text: `@${intern.nama} ` });
+              }}
+            />
+          </div>
+        )}
+
+        {/* Desktop Docked Members Panel */}
+        {showMembersDesktop && (
+          <div className="hidden lg:block h-full shrink-0">
+            <InternMembersList
+              interns={interns}
+              currentUserId={currentUserId}
+              onTagIntern={(intern) => {
+                setInsertSignal({ id: Date.now(), text: `@${intern.nama} ` });
               }}
             />
           </div>
@@ -824,6 +980,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.intern_messages;`;
         interns={interns}
         onSendMessage={handleSendMessage}
         disabled={false}
+        insertSignal={insertSignal}
       />
     </div>
   );

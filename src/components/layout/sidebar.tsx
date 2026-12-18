@@ -1,292 +1,360 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { motion, AnimatePresence } from "framer-motion";
-import { Home, FileText, Users, LogOut, User, Settings, Menu, X, Calendar, Trash2, CheckCheck, Bell, History, MessagesSquare } from "lucide-react";
+import {
+  Home,
+  FileText,
+  Users,
+  LogOut,
+  User,
+  Settings,
+  Menu,
+  X,
+  CalendarDays,
+  CalendarRange,
+  Trash2,
+  CheckCheck,
+  Bell,
+  History,
+  MessagesSquare,
+  type LucideIcon,
+} from "lucide-react";
 import NotificationBell from "./notification-bell";
 
-function SidebarContent({ profile, hasSubmittedToday, onNavigate }: { profile: any; hasSubmittedToday?: boolean; onNavigate?: () => void }) {
+type MenuItem = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  badge?: string;
+  alert?: boolean;
+  excludePrefix?: string;
+};
+
+type SidebarProfile = {
+  id?: string;
+  nama?: string;
+  role?: string;
+  avatar_url?: string | null;
+} | null;
+
+function buildMenu(role: string | undefined, showReminderDot: boolean): MenuItem[] {
+  if (role === "hr_approver") {
+    return [
+      { href: "/dashboard", label: "Dashboard", icon: Home },
+      { href: "/reviews", label: "Review Logbook", icon: CheckCheck },
+      { href: "/profile", label: "Profil", icon: User },
+    ];
+  }
+
+  const isStaff = role === "admin" || role === "super_admin";
+  const items: MenuItem[] = [
+    { href: "/dashboard", label: "Dashboard", icon: Home },
+    { href: "/chat", label: "Chat Intern", icon: MessagesSquare, badge: "Live" },
+    {
+      href: "/report",
+      label: "Logbook Saya",
+      icon: FileText,
+      alert: showReminderDot,
+      excludePrefix: "/report/calendar",
+    },
+    { href: "/report/calendar", label: "Kalender", icon: CalendarDays },
+    { href: "/recap", label: "Rekap Mingguan", icon: CalendarRange },
+  ];
+
+  if (isStaff) {
+    items.push(
+      { href: "/reports", label: "Semua Logbook", icon: Users },
+      { href: "/reminder", label: "Reminder", icon: Bell },
+      { href: "/audit", label: "Audit Log", icon: History }
+    );
+  }
+
+  if (role === "super_admin") {
+    items.push({ href: "/users", label: "Kelola User", icon: Settings });
+  }
+
+  items.push(
+    { href: "/trash", label: "Sampah", icon: Trash2 },
+    { href: "/profile", label: "Profil", icon: User }
+  );
+
+  return items;
+}
+
+function SidebarContent({
+  profile,
+  hasSubmittedToday,
+  onNavigate,
+}: {
+  profile: SidebarProfile;
+  hasSubmittedToday?: boolean;
+  onNavigate?: () => void;
+}) {
   const pathname = usePathname();
   const router = useRouter();
-  const supabase = createClient();
 
   const handleLogout = async () => {
+    const supabase = createClient();
     await supabase.auth.signOut();
     router.push("/login");
     router.refresh();
   };
 
-  const isHrApprover = profile?.role === "hr_approver";
-  const isIntern = profile?.role === "user";
-  const isStaff = ["admin", "super_admin"].includes(profile?.role);
-  const showReminderDot = isIntern && !hasSubmittedToday;
-
-  const menu = isHrApprover
-    ? [
-      { href: "/dashboard", label: "Dashboard", num: "01", icon: Home },
-      {
-        href: "/reviews",
-        label: "Review Logbook",
-        num: "02",
-        icon: CheckCheck,
-      },
-      { href: "/profile", label: "Profil", num: "03", icon: User },
-    ]
-    : isIntern
-      ? [
-        { href: "/dashboard", label: "Dashboard", num: "01", icon: Home },
-        {
-          href: "/chat",
-          label: "Chat Intern",
-          num: "02",
-          icon: MessagesSquare,
-          badge: "LIVE",
-        },
-        {
-          href: "/report",
-          label: "Logbook Saya",
-          num: "03",
-          icon: FileText,
-          alert: showReminderDot,
-        },
-        {
-          href: "/report/calendar",
-          label: "Kalender",
-          num: "04",
-          icon: Calendar,
-        },
-        {
-          href: "/recap",
-          label: "Rekap Mingguan",
-          num: "05",
-          icon: Calendar,
-        },
-        {
-          href: "/trash",
-          label: "Sampah",
-          num: "06",
-          icon: Trash2,
-        },
-        {
-          href: "/profile",
-          label: "Profil",
-          num: "07",
-          icon: User,
-        },
-      ]
-      : [
-        { href: "/dashboard", label: "Dashboard", num: "01", icon: Home },
-        {
-          href: "/chat",
-          label: "Chat Intern",
-          num: "02",
-          icon: MessagesSquare,
-          badge: "LIVE",
-        },
-        {
-          href: "/report",
-          label: "Logbook Saya",
-          num: "03",
-          icon: FileText,
-          alert: showReminderDot,
-        },
-        {
-          href: "/report/calendar",
-          label: "Kalender",
-          num: "04",
-          icon: Calendar,
-        },
-        {
-          href: "/recap",
-          label: "Rekap Mingguan",
-          num: "05",
-          icon: Calendar,
-        },
-        ...(isStaff
-          ? [
-            {
-              href: "/reports",
-              label: "Semua Logbook",
-              num: "06",
-              icon: Users,
-            },
-            {
-              href: "/reminder",
-              label: "Reminder",
-              num: "07",
-              icon: Bell,
-            },
-            {
-              href: "/audit",
-              label: "Audit Log",
-              num: "08",
-              icon: History,
-            },
-          ]
-          : []),
-        ...(profile?.role === "super_admin"
-          ? [
-            {
-              href: "/users",
-              label: "Kelola User",
-              num: "09",
-              icon: Settings,
-            },
-          ]
-          : []),
-        {
-          href: "/trash",
-          label: "Sampah",
-          num: profile?.role === "super_admin" ? "10" : isStaff ? "09" : "06",
-          icon: Trash2,
-        },
-        {
-          href: "/profile",
-          label: "Profil",
-          num: profile?.role === "super_admin" ? "11" : isStaff ? "10" : "07",
-          icon: User,
-        },
-      ];
-
+  const showReminderDot = profile?.role === "user" && !hasSubmittedToday;
+  const menu = buildMenu(profile?.role, showReminderDot);
   const initial = profile?.nama?.charAt(0)?.toUpperCase() || "U";
 
   return (
     <div className="flex flex-col h-full w-full">
-      <div className="px-6 pt-6 pb-5 border-b border-brand-primary/25 shrink-0">
-        <div className="flex items-center justify-between mb-4">
-          <Image src="/logo-maganghub.png" alt="Maganghub" width={130} height={36} className="h-7 w-auto" />
-          <span className="mono text-[10px] tracking-[0.15em] text-ink/60 uppercase">V1.5</span>
+      {/* Brand */}
+      <div className="px-4 pt-4 pb-3.5 border-b border-black/[0.06] dark:border-white/[0.08] shrink-0 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center dark:bg-white/90 dark:px-2.5 dark:py-1 dark:rounded-full">
+            <Image
+              src="/logo-maganghub.png"
+              alt="Maganghub"
+              width={124}
+              height={34}
+              className="h-6 w-auto"
+            />
+          </span>
+          <span className="rounded-full bg-black/[0.04] dark:bg-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-ink/50 tabular-nums shrink-0">
+            v1.5
+          </span>
         </div>
-
-        <div className="flex items-center gap-3 pt-3 border-t border-ink/10">
-          <Image src="/logo-alliance.png" alt="Alliance World" width={100} height={28} className="h-6 w-auto opacity-80" />
-          <div className="flex-1 h-px bg-ink/15" />
-          <Image src="/logo-kemnaker.png" alt="Kemnaker" width={80} height={22} className="h-5 w-auto opacity-80" />
+        <div className="flex items-center justify-center gap-2.5 dark:bg-white/90 dark:px-2.5 dark:py-1 dark:rounded-full">
+          <Image
+            src="/logo-alliance.png"
+            alt="Alliance World"
+            width={92}
+            height={26}
+            className="h-4.5 w-auto opacity-85"
+          />
+          <span className="h-3 w-px bg-black/20" />
+          <Image
+            src="/logo-kemnaker.png"
+            alt="Kemnaker"
+            width={72}
+            height={20}
+            className="h-4 w-auto opacity-85"
+          />
         </div>
       </div>
 
-      <div className="px-6 py-4 border-b border-brand-primary/25 shrink-0">
+      {/* Profile chip */}
+      <div className="mx-3 mt-3 p-3 rounded-2xl bg-ink/[0.03] border border-ink/10 shrink-0">
         <div className="flex items-center gap-3">
           {profile?.avatar_url ? (
-            <div className="w-9 h-9 shrink-0 overflow-hidden">
-              <img src={profile.avatar_url} alt={profile.nama} className="w-full h-full object-cover" />
+            <div className="w-9 h-9 rounded-full shrink-0 overflow-hidden ring-1 ring-black/10 dark:ring-white/20">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={profile.avatar_url}
+                alt={profile.nama || "Avatar"}
+                className="w-full h-full object-cover"
+              />
             </div>
           ) : (
-            <div className="w-9 h-9 bg-brand-primary text-white flex items-center justify-center text-xs font-medium shrink-0">{initial}</div>
+            <div className="w-9 h-9 rounded-full bg-brand-primary text-white flex items-center justify-center text-xs font-semibold shrink-0 ring-1 ring-white/40">
+              {initial}
+            </div>
           )}
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium truncate leading-tight">{profile?.nama || "-"}</p>
-            <p className="mono text-[10px] uppercase tracking-[0.15em] text-brand-accent mt-0.5">{profile?.role?.replace("_", " ")}</p>
+            <p className="text-sm font-semibold text-ink truncate leading-tight">
+              {profile?.nama || "-"}
+            </p>
+            <span className="inline-flex items-center mt-1 rounded-full bg-brand-primary/12 text-brand-primary px-2 py-0.5 text-[10px] font-medium capitalize truncate max-w-full">
+              {profile?.role?.replaceAll("_", " ") || "user"}
+            </span>
           </div>
         </div>
       </div>
 
-      <nav className="flex-1 overflow-y-auto">
-        <div className="px-6 pt-5 pb-3">
-          <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">— Menu</p>
-        </div>
+      {/* Navigation */}
+      <nav className="flex-1 overflow-y-auto px-3 py-3" aria-label="Menu samping">
+        <p className="px-2 pb-1.5 text-[11px] font-medium text-ink/45">Menu</p>
 
-        <div className="flex flex-col">
-          {menu.map((item: any) => {
+        <div className="flex flex-col space-y-0.5">
+          {menu.map((item) => {
             const Icon = item.icon;
-            const active = pathname === item.href || pathname.startsWith(item.href + "/");
+            const matchesBase = pathname === item.href || pathname.startsWith(item.href + "/");
+            const excluded = item.excludePrefix
+              ? pathname === item.excludePrefix || pathname.startsWith(item.excludePrefix + "/")
+              : false;
+            const active = matchesBase && !excluded;
+
             return (
-              <Link key={item.href} href={item.href} onClick={onNavigate} className="block group">
-                <motion.div
-                  whileHover={{ x: 2 }}
-                  transition={{ duration: 0.15 }}
-                  className={`relative flex items-center gap-4 px-6 py-3 border-l-2 border-b border-b-ink/10 transition-colors ${active ? "border-l-brand-primary bg-brand-primary/[0.04]" : "border-l-transparent hover:border-l-ink/20"}`}
-                >
-                  <span className={`mono text-[11px] tracking-[0.1em] w-5 ${active ? "text-brand-primary font-semibold" : "text-ink/60"}`}>{item.num}</span>
-                  <Icon size={15} className={active ? "text-brand-primary" : "text-ink/60"} strokeWidth={1.75} />
-                  <span className={`text-sm flex-1 ${active ? "font-medium text-ink" : "text-ink/70 group-hover:text-ink"}`}>{item.label}</span>
-                  {item.badge && (
-                    <span className="mono text-[8px] uppercase tracking-[0.15em] bg-emerald-500/15 text-emerald-700 px-1.5 py-0.5 font-bold shrink-0">
-                      {item.badge}
-                    </span>
-                  )}
-                  {item.alert && <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" title="Belum isi logbook hari ini" />}
-                  {active && !item.alert && <span className="w-1.5 h-1.5 rounded-full bg-brand-accent" />}
-                </motion.div>
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={onNavigate}
+                aria-current={active ? "page" : undefined}
+                className={`group flex items-center gap-2.5 px-3 py-2.5 rounded-2xl transition-all ${
+                  active
+                    ? "liquid-nav-active text-ink font-semibold"
+                    : "text-ink/70 hover:text-ink hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+                }`}
+              >
+                <Icon
+                  size={16}
+                  strokeWidth={active ? 2.1 : 1.75}
+                  className={`shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 ${
+                    active ? "text-brand-primary" : "text-ink/55 group-hover:text-ink/85"
+                  }`}
+                />
+                <span className="text-[13px] flex-1 truncate">{item.label}</span>
+                {item.badge && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-semibold shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    {item.badge}
+                  </span>
+                )}
+                {item.alert && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0"
+                    title="Belum isi logbook hari ini"
+                  />
+                )}
               </Link>
             );
           })}
         </div>
       </nav>
 
-      <div className="border-t border-brand-primary/25 shrink-0">
+      {/* Footer */}
+      <div className="p-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2 shrink-0">
         <button
+          type="button"
           onClick={handleLogout}
-          className="w-full flex items-center justify-between px-6 py-3.5 text-[10px] mono uppercase tracking-[0.2em] text-ink/60 hover:text-brand-primary hover:bg-ink/[0.03] transition-colors group border-b border-brand-primary/25"
+          className="w-full flex items-center justify-center gap-2 py-2.5 rounded-2xl text-[13px] font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 hover:bg-rose-500/15 transition-colors group"
         >
-          <span>Logout</span>
-          <LogOut size={13} className="group-hover:translate-x-1 transition-transform" />
+          <LogOut size={15} className="group-hover:translate-x-0.5 transition-transform" />
+          <span>Keluar</span>
         </button>
-
-        <div className="px-6 py-3">
-          <p className="mono text-[10px] uppercase tracking-[0.2em] text-ink/35 leading-relaxed">
-            © 2026 Maganghub
-            <br />× Kemnaker × Alliance
-          </p>
-        </div>
+        <p className="text-center text-[11px] text-ink/45 leading-relaxed">
+          © 2026 Maganghub × Alliance
+        </p>
       </div>
     </div>
   );
 }
 
-export function DesktopSidebar({ profile, hasSubmittedToday }: { profile: any; hasSubmittedToday?: boolean }) {
+export function DesktopSidebar({
+  profile,
+  hasSubmittedToday,
+}: {
+  profile: SidebarProfile;
+  hasSubmittedToday?: boolean;
+}) {
   return (
-    <aside className="hidden md:flex w-72 shrink-0 bg-paper border-r border-brand-primary/25 h-screen sticky top-0">
+    <aside className="hidden md:flex w-64 shrink-0 bg-paper border-r border-black/[0.06] dark:border-white/[0.08] h-screen sticky top-0">
       <SidebarContent profile={profile} hasSubmittedToday={hasSubmittedToday} />
     </aside>
   );
 }
 
-export function MobileNav({ profile, hasSubmittedToday }: { profile: any; hasSubmittedToday?: boolean }) {
+export function MobileNav({
+  profile,
+  hasSubmittedToday,
+  dateLabel,
+  userId,
+}: {
+  profile: SidebarProfile;
+  hasSubmittedToday?: boolean;
+  dateLabel?: string;
+  userId?: string;
+}) {
   const [open, setOpen] = useState(false);
+  const bellUserId = userId || profile?.id;
+
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
 
   return (
     <>
-      <header className="md:hidden sticky top-0 z-30 bg-paper border-b border-brand-primary/25 px-4 py-3 flex items-center justify-between">
-        <Image src="/logo-maganghub.png" alt="Maganghub" width={110} height={30} className="h-6 w-auto" />
-        <div className="flex items-center gap-1">
-          {profile?.role === "user" && !hasSubmittedToday && <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse mr-1" title="Belum isi logbook hari ini" />}
-          <NotificationBell userId={profile?.id} />
-          <button onClick={() => setOpen(true)} className="p-2 hover:bg-ink/[0.05] transition-colors" aria-label="Buka menu">
+      <header className="sticky top-0 z-30 h-14 bg-paper border-b border-black/[0.06] dark:border-white/[0.08] px-4 md:px-6 flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center min-w-0">
+          <span className="flex items-center md:hidden dark:bg-white/90 dark:px-2 dark:py-0.5 dark:rounded-full">
+            <Image
+              src="/logo-maganghub.png"
+              alt="Maganghub"
+              width={110}
+              height={30}
+              className="h-5 w-auto"
+            />
+          </span>
+          {dateLabel && (
+            <p className="hidden md:block text-xs text-ink/50 truncate">{dateLabel}</p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {profile?.role === "user" && !hasSubmittedToday && (
+            <span
+              className="md:hidden w-2 h-2 rounded-full bg-rose-500 animate-pulse mr-1"
+              title="Belum isi logbook hari ini"
+            />
+          )}
+          {bellUserId && <NotificationBell userId={bellUserId} />}
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="md:hidden w-9 h-9 rounded-full flex items-center justify-center hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors"
+            aria-label="Buka menu"
+          >
             <Menu size={20} />
           </button>
         </div>
       </header>
 
-      <AnimatePresence>
-        {open && (
-          <>
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} onClick={() => setOpen(false)} className="fixed inset-0 bg-ink/50 z-40 md:hidden" />
+      {/* Backdrop */}
+      <div
+        onClick={() => setOpen(false)}
+        aria-hidden={!open}
+        className={`fixed inset-0 bg-black/40 z-40 md:hidden transition-opacity duration-200 ${
+          open ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+        }`}
+      />
 
-            <motion.aside
-              initial={{ x: "-100%" }}
-              animate={{ x: 0 }}
-              exit={{ x: "-100%" }}
-              transition={{ type: "tween", duration: 0.25, ease: "easeOut" }}
-              className="fixed inset-y-0 left-0 w-72 bg-paper border-r border-brand-primary/25 z-50 md:hidden flex flex-col"
-            >
-              <button onClick={() => setOpen(false)} className="absolute top-3 right-3 p-2 hover:bg-ink/[0.05] transition-colors z-10" aria-label="Tutup menu">
-                <X size={18} />
-              </button>
-
-              <SidebarContent profile={profile} hasSubmittedToday={hasSubmittedToday} onNavigate={() => setOpen(false)} />
-            </motion.aside>
-          </>
-        )}
-      </AnimatePresence>
+      {/* Slide Drawer */}
+      <aside
+        aria-hidden={!open}
+        className={`fixed inset-y-0 left-0 w-64 max-w-[85vw] bg-paper border-r border-black/[0.06] dark:border-white/[0.08] z-50 md:hidden flex flex-col transition-transform duration-200 ease-out ${
+          open ? "translate-x-0 pointer-events-auto" : "-translate-x-full pointer-events-none"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/[0.05] dark:bg-white/[0.1] flex items-center justify-center hover:bg-black/[0.1] dark:hover:bg-white/[0.16] transition-colors z-10"
+          aria-label="Tutup menu"
+        >
+          <X size={16} />
+        </button>
+        <SidebarContent
+          profile={profile}
+          hasSubmittedToday={hasSubmittedToday}
+          onNavigate={() => setOpen(false)}
+        />
+      </aside>
     </>
   );
 }
 
-export default function Sidebar({ profile }: { profile: any }) {
+export default function Sidebar({ profile }: { profile: SidebarProfile }) {
   return <DesktopSidebar profile={profile} />;
 }

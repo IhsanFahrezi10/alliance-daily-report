@@ -1,33 +1,63 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { ReportPdfData } from "@/components/pdf/daily-report-pdf";
-import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
+import { AlertCircle, ArrowLeft, Loader2 } from "lucide-react";
+
+const fullDateFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+
+function formatDateSafe(dateStr?: string): string {
+  if (!dateStr) return "";
+  const dt = new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr);
+  return Number.isNaN(dt.getTime()) ? "" : fullDateFmt.format(dt);
+}
 
 // Lazy-load PDF viewer — cuma di-download saat halaman print dibuka
 const PrintViewer = dynamic(() => import("@/components/pdf/print-viewer"), {
   ssr: false,
   loading: () => (
-    <div className="flex items-center justify-center h-96 border border-brand-primary/25 bg-white/40">
-      <p className="mono text-[10px] uppercase tracking-[0.25em] text-ink/60">Memuat PDF viewer...</p>
+    <div className="liquid-card p-12 min-h-[24rem] flex flex-col items-center justify-center gap-2.5 text-center">
+      <Loader2 size={22} className="animate-spin text-brand-primary" />
+      <p className="text-xs sm:text-sm font-medium text-ink-muted">Memuat PDF viewer...</p>
     </div>
   ),
 });
 
 export default function PrintReportPage() {
   const params = useParams();
-  const supabase = createClient();
+  const reportId =
+    typeof params.id === "string"
+      ? params.id
+      : Array.isArray(params.id)
+        ? params.id[0] || ""
+        : "";
+  const supabase = useMemo(() => createClient(), []);
   const [report, setReport] = useState<ReportPdfData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!reportId) {
+      setError("ID logbook tidak valid");
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
     const fetchReport = async () => {
-      const { data, error } = await supabase
+      const { data, error: fetchError } = await supabase
         .from("reports")
         .select(
           `
@@ -41,13 +71,16 @@ export default function PrintReportPage() {
             departemen:departemen_id (nama)
           ),
           report_activities (*)
-        `,
+        `
         )
-        .eq("id", params.id as string)
+        .eq("id", reportId)
         .single();
 
-      if (error) {
-        setError(error.message);
+      if (cancelled) return;
+
+      if (fetchError) {
+        setError(fetchError.message);
+        setReport(null);
       } else {
         setReport(data as ReportPdfData);
       }
@@ -55,43 +88,73 @@ export default function PrintReportPage() {
     };
 
     fetchReport();
-  }, [params.id]);
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, reportId]);
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-96">
-        <p className="mono text-[10px] uppercase tracking-[0.25em] text-ink/60">Memuat data...</p>
+      <div className="liquid-card p-12 min-h-[24rem] flex flex-col items-center justify-center gap-2.5 text-center">
+        <Loader2 size={22} className="animate-spin text-brand-primary" />
+        <p className="text-xs sm:text-sm font-medium text-ink-muted">Memuat data logbook...</p>
       </div>
     );
   }
 
   if (error || !report) {
     return (
-      <div className="space-y-4">
-        <Link href="/dashboard" className="inline-flex items-center gap-1.5 mono text-[10px] uppercase tracking-[0.2em] text-brand-primary">
-          <ArrowLeft size={12} /> Kembali
+      <div className="space-y-3.5">
+        <Link
+          href="/dashboard"
+          className="h-[36px] inline-flex items-center gap-1.5 px-4 rounded-full liquid-pill text-xs font-medium text-ink/80 hover:text-brand-primary transition-colors"
+        >
+          <ArrowLeft size={14} />
+          <span>Kembali ke dashboard</span>
         </Link>
-        <div className="border border-red-300 bg-red-50 text-red-700 p-4 text-sm">Gagal memuat logbook: {error || "Data tidak ditemukan"}</div>
+        <div className="liquid-card p-4 sm:p-5 flex items-start gap-3">
+          <span className="w-9 h-9 rounded-xl bg-red-500/12 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+            <AlertCircle size={17} />
+          </span>
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-sm font-semibold text-ink">Gagal memuat logbook</p>
+            <p className="text-xs sm:text-sm text-red-600 dark:text-red-400 break-words">
+              {error || "Data tidak ditemukan"}
+            </p>
+          </div>
+        </div>
       </div>
     );
   }
 
-  const filename = `Logbook-${report.profiles?.nama?.replace(/\s+/g, "_")}-${report.tanggal}.pdf`;
+  const safeName = (report.profiles?.nama?.trim() || "user").replace(/\s+/g, "_");
+  const filename = `Logbook-${safeName}-${report.tanggal}.pdf`;
+  const formattedDate = formatDateSafe(report.tanggal);
 
   return (
-    <div className="max-w-5xl space-y-6">
-      {/* HEADER */}
-      <div className="flex items-center gap-3 md:gap-4 pb-5 md:pb-6 border-b border-brand-primary/25">
-        <Link href={`/report/${params.id}`} className="p-2 hover:bg-ink/[0.05] transition-colors shrink-0">
-          <ArrowLeft size={18} />
+    <div className="space-y-3.5">
+      {/* COMPACT HEADER */}
+      <div className="flex items-center gap-3">
+        <Link
+          href={`/report/${reportId}`}
+          aria-label="Kembali ke detail logbook"
+          className="w-9 h-9 rounded-full liquid-pill flex items-center justify-center text-ink/75 hover:text-brand-primary transition-colors shrink-0"
+        >
+          <ArrowLeft size={16} />
         </Link>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 md:gap-3 mb-1.5 flex-wrap">
-            <span className="mono text-[10px] uppercase tracking-[0.25em] text-brand-primary font-medium">Export PDF</span>
-            <div className="h-px w-6 md:w-8 bg-brand-primary" />
-            <span className="mono text-[10px] uppercase tracking-[0.2em] text-ink/60">A4</span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink leading-tight">
+              Preview Logbook
+            </h1>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-medium">
+              PDF A4
+            </span>
           </div>
-          <h1 className="text-2xl font-light tracking-tight">Preview Logbook</h1>
+          <p className="text-xs text-ink-muted mt-0.5 truncate">
+            {report.profiles?.nama || "—"}
+            {formattedDate ? ` · ${formattedDate}` : ""}
+          </p>
         </div>
       </div>
 

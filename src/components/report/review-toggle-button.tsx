@@ -1,10 +1,10 @@
-'use client'
+"use client";
 
-import { useState } from 'react'
-import { useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase/client'
-import { toast } from 'sonner'
-import { CheckCheck, RotateCcw, Loader2 } from 'lucide-react'
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { toast } from "sonner";
+import { CheckCheck, Loader2, RotateCcw } from "lucide-react";
 
 export default function ReviewToggleButton({
   reportId,
@@ -12,99 +12,92 @@ export default function ReviewToggleButton({
   reviewerName,
   reviewedAt,
 }: {
-  reportId: string
-  initialReviewId: string | null
-  reviewerName: string | null
-  reviewedAt: string | null
+  reportId: string;
+  initialReviewId: string | null;
+  reviewerName: string | null;
+  reviewedAt: string | null;
 }) {
-  const router = useRouter()
-  const supabase = createClient()
-  const [reviewId, setReviewId] = useState(initialReviewId)
-  const [loading, setLoading] = useState(false)
+  void reviewerName;
+  void reviewedAt;
 
-  const isReviewed = !!reviewId
+  const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
+  const [reviewId, setReviewId] = useState(initialReviewId);
+  const [loading, setLoading] = useState(false);
+
+  const isReviewed = !!reviewId;
 
   const handleToggle = async () => {
-    setLoading(true)
+    setLoading(true);
 
     if (isReviewed && reviewId) {
-      // Hapus review (batal ditinjau)
-      const { error } = await supabase
-        .from('report_reviews')
-        .delete()
-        .eq('id', reviewId)
-
-      setLoading(false)
+      const { error } = await supabase.from("report_reviews").delete().eq("id", reviewId);
+      setLoading(false);
 
       if (error) {
-        toast.error('Gagal batalin: ' + error.message)
-        return
+        toast.error("Gagal batalin: " + error.message);
+        return;
       }
 
-      setReviewId(null)
-      toast.success('Tanda tinjau dibatalkan')
-      router.refresh()
+      setReviewId(null);
+      toast.success("Tanda tinjau dibatalkan");
+      router.refresh();
     } else {
-      // Insert review (tandai ditinjau)
-      const { data: { user } } = await supabase.auth.getUser()
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       if (!user) {
-        setLoading(false)
-        toast.error('Sesi habis, login ulang')
-        return
+        setLoading(false);
+        toast.error("Sesi habis, login ulang");
+        return;
       }
 
       const { data, error } = await supabase
-        .from('report_reviews')
+        .from("report_reviews")
         .insert({ report_id: reportId, reviewed_by: user.id })
-        .select('id')
-        .single()
+        .select("id")
+        .single();
 
-      setLoading(false)
+      setLoading(false);
 
       if (error) {
-        toast.error('Gagal tandai: ' + error.message)
-        return
+        toast.error("Gagal tandai: " + error.message);
+        return;
       }
 
-      setReviewId(data.id)
-      toast.success('Logbook ditandai sudah ditinjau')
-      router.refresh()
+      setReviewId(data.id);
+      toast.success("Logbook ditandai sudah ditinjau");
+      router.refresh();
     }
-  }
+  };
 
   return (
     <button
       type="button"
       onClick={handleToggle}
       disabled={loading}
-      className={`flex-1 flex items-center justify-center gap-1.5 py-3.5 transition-colors disabled:opacity-50 ${
+      className={`w-full flex items-center justify-center gap-2 py-3.5 px-5 text-sm font-medium transition-colors disabled:opacity-60 ${
         isReviewed
-          ? 'text-ink/60 hover:bg-ink/[0.03]'
-          : 'bg-brand-primary text-white hover:bg-brand-hover'
+          ? "bg-ink/[0.04] text-ink/75 hover:bg-ink/[0.08]"
+          : "bg-brand-primary text-white hover:bg-brand-hover"
       }`}
     >
       {loading ? (
         <>
-          <Loader2 size={14} className="animate-spin" />
-          <span className="mono text-[11px] uppercase tracking-[0.15em]">
-            Memproses...
-          </span>
+          <Loader2 size={15} className="animate-spin" />
+          <span>Memproses...</span>
         </>
       ) : isReviewed ? (
         <>
-          <RotateCcw size={14} />
-          <span className="mono text-[11px] uppercase tracking-[0.15em]">
-            Batal Tinjau
-          </span>
+          <RotateCcw size={15} />
+          <span>Batal tinjau</span>
         </>
       ) : (
         <>
-          <CheckCheck size={14} />
-          <span className="mono text-[11px] uppercase tracking-[0.15em]">
-            Tandai Ditinjau
-          </span>
+          <CheckCheck size={15} />
+          <span>Tandai sudah ditinjau</span>
         </>
       )}
     </button>
-  )
+  );
 }

@@ -1,8 +1,25 @@
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
-import { format } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { ShieldAlert, Users } from "lucide-react";
 import UserRoleSelect from "./user-role-select";
+
+const shortDateFmt = new Intl.DateTimeFormat("en-GB", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "2-digit",
+  timeZone: "Asia/Jakarta",
+});
+
+function formatShortDate(dateStr: string | null | undefined): string {
+  if (!dateStr) return "—";
+  const dt = new Date(dateStr);
+  if (Number.isNaN(dt.getTime())) return "—";
+  const parts = shortDateFmt.formatToParts(dt);
+  const d = parts.find((p) => p.type === "day")?.value ?? "";
+  const m = parts.find((p) => p.type === "month")?.value ?? "";
+  const y = parts.find((p) => p.type === "year")?.value ?? "";
+  return `${d}.${m}.${y}`;
+}
 
 export default async function UsersPage() {
   const supabase = await createClient();
@@ -11,138 +28,129 @@ export default async function UsersPage() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const { data: myProfile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
+  const { data: myProfile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .single();
 
   if (myProfile?.role !== "super_admin") {
     redirect("/dashboard");
   }
 
-  // Query users dulu
-  const { data: usersRaw } = await supabase.from("profiles").select("*").order("created_at", { ascending: false });
+  const [{ data: usersRaw }, { data: departemenList }] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("id, nama, role, departemen_id, avatar_url, created_at")
+      .order("created_at", { ascending: false }),
+    supabase.from("departemen").select("id, nama"),
+  ]);
 
-  // Query departemen terpisah
-  const { data: departemenList } = await supabase.from("departemen").select("id, nama");
-
-  // Bikin map buat lookup cepat
   const departemenMap = new Map<string, string>();
-  departemenList?.forEach((d) => {
-    departemenMap.set(d.id, d.nama);
-  });
+  departemenList?.forEach((d) => departemenMap.set(d.id, d.nama));
 
-  const users = (usersRaw || []).map((u) => {
-    // HR Approver selalu tampil sebagai "HR Alliance"
-    if (u.role === "hr_approver") {
-      return { ...u, departemen_nama: "HR Alliance" };
-    }
-    return {
-      ...u,
-      departemen_nama: u.departemen_id ? departemenMap.get(u.departemen_id) || "—" : "—",
-    };
-  });
+  const users = (usersRaw || []).map((u) => ({
+    ...u,
+    departemen_nama:
+      u.role === "hr_approver"
+        ? "HR Alliance"
+        : u.departemen_id
+          ? departemenMap.get(u.departemen_id) || "—"
+          : "—",
+  }));
 
   return (
-    <div className="space-y-6 md:space-y-8">
-      {/* HEADER */}
-      <div className="pb-5 md:pb-6 border-b border-brand-primary/25">
-        <div className="flex items-center gap-3 mb-3 flex-wrap">
-          <span className="mono text-[11px] uppercase tracking-[0.15em] text-brand-primary font-medium">Super Admin</span>
-          <div className="h-px w-8 bg-brand-primary" />
-          <span className="mono text-[11px] uppercase tracking-[0.2em] text-ink/60">{String(users.length).padStart(2, "0")} User</span>
+    <div className="space-y-3.5">
+      {/* COMPACT HEADER */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink leading-tight">
+              Kelola User
+            </h1>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-medium tabular-nums">
+              {users.length} user
+            </span>
+          </div>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Atur role dan hak akses setiap akun di sistem.
+          </p>
         </div>
-        <h1 className="text-3xl sm:text-4xl font-light tracking-tight">
-          Kelola <span className="font-serif italic text-brand-primary">User</span>
-        </h1>
-        <p className="text-xs sm:text-sm text-ink-muted mt-2">Atur role dan akses semua user</p>
+
+        <p className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs text-ink-muted shrink-0">
+          <ShieldAlert size={13} className="text-brand-primary shrink-0" />
+          <span>Role akun sendiri dikunci otomatis.</span>
+        </p>
       </div>
 
-      {/* LIST */}
+      {/* SINGLE RESPONSIVE LIST (1x UserRoleSelect per user) */}
       {users.length ? (
-        <>
-          {/* Desktop */}
-          <div className="hidden md:block border border-brand-primary/25 bg-white/40">
-            <div className="grid grid-cols-12 px-5 py-3 border-b border-brand-primary/25 mono text-[10px] uppercase tracking-[0.2em] text-ink/60">
-              <div className="col-span-1">#</div>
-              <div className="col-span-4">Nama</div>
-              <div className="col-span-3">Departemen</div>
-              <div className="col-span-2">Role</div>
-              <div className="col-span-2">Terdaftar</div>
-            </div>
+        <div className="liquid-card p-1.5 sm:p-2">
+          <div className="hidden md:grid grid-cols-12 gap-x-4 px-3.5 py-2 text-[11px] font-medium text-ink-muted border-b border-ink/[0.08]">
+            <div className="col-span-4">User</div>
+            <div className="col-span-3">Departemen</div>
+            <div className="col-span-3">Role</div>
+            <div className="col-span-2 text-right">Terdaftar</div>
+          </div>
 
-            {users.map((u, idx) => (
-              <div key={u.id} className="grid grid-cols-12 px-5 py-4 border-b last:border-0 border-ink/10 items-center hover:bg-brand-primary/[0.03] transition-colors">
-                <div className="col-span-1 mono text-[11px] text-ink/60">{String(idx + 1).padStart(2, "0")}</div>
-                <div className="col-span-4">
-                  <div className="flex items-center gap-3">
-                    {u.avatar_url ? (
-                      <div className="w-8 h-8 shrink-0 overflow-hidden">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={u.avatar_url} alt={u.nama} className="w-full h-full object-cover" />
-                      </div>
-                    ) : (
-                      <div className="w-8 h-8 bg-brand-primary text-white flex items-center justify-center text-[10px] font-medium shrink-0">{u.nama?.charAt(0)?.toUpperCase() || "U"}</div>
-                    )}
-                    <p className="text-sm font-medium truncate">{u.nama}</p>
+          <div className="divide-y divide-ink/[0.06]">
+            {users.map((u) => (
+              <div
+                key={u.id}
+                className="px-3 py-2.5 sm:px-3.5 sm:py-2.5 hover:bg-ink/[0.03] transition-colors grid grid-cols-12 gap-x-4 gap-y-2.5 md:gap-y-0 items-center"
+              >
+                <div className="col-span-12 md:col-span-4 flex items-center gap-3 min-w-0">
+                  {u.avatar_url ? (
+                    <div className="w-9 h-9 rounded-full shrink-0 overflow-hidden bg-ink/[0.06] ring-1 ring-ink/10">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={u.avatar_url}
+                        alt={u.nama || "Avatar"}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-9 h-9 rounded-full bg-brand-primary/12 text-brand-primary flex items-center justify-center text-xs font-semibold shrink-0">
+                      {u.nama?.charAt(0)?.toUpperCase() || "U"}
+                    </div>
+                  )}
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] sm:text-sm font-semibold text-ink truncate">{u.nama}</p>
+                    <p className="md:hidden text-[11px] text-ink-muted mt-0.5 truncate tabular-nums">
+                      {u.departemen_nama} · {formatShortDate(u.created_at)}
+                    </p>
                   </div>
                 </div>
-                <div className="col-span-3">
-                  <p className="mono text-[11px] uppercase tracking-[0.1em] text-ink-muted truncate">{u.departemen_nama}</p>
+
+                <div className="hidden md:block md:col-span-3 min-w-0">
+                  <p className="text-xs sm:text-[13px] text-ink-muted truncate">{u.departemen_nama}</p>
                 </div>
-                <div className="col-span-2">
-                  <UserRoleSelect userId={u.id} currentRole={u.role} disabled={u.id === user.id} />
+
+                <div className="col-span-12 md:col-span-3 pt-2 md:pt-0 border-t md:border-t-0 border-ink/[0.08] flex items-center justify-between md:block gap-3">
+                  <span className="md:hidden text-xs font-medium text-ink-muted shrink-0">Role</span>
+                  <div className="flex-1 max-w-[220px] md:max-w-[240px]">
+                    <UserRoleSelect userId={u.id} currentRole={u.role} disabled={u.id === user.id} />
+                  </div>
                 </div>
-                <div className="col-span-2">
-                  <p className="mono text-[11px] uppercase tracking-[0.1em] text-ink/70">
-                    {format(new Date(u.created_at), "dd.MM.yy", {
-                      locale: localeId,
-                    })}
+
+                <div className="hidden md:block md:col-span-2 text-right">
+                  <p className="text-xs text-ink-muted tabular-nums">
+                    {formatShortDate(u.created_at)}
                   </p>
                 </div>
               </div>
             ))}
           </div>
-
-          {/* Mobile */}
-          <div className="md:hidden space-y-3">
-            {users.map((u, idx) => (
-              <div key={u.id} className="border border-brand-primary/25 bg-white/40">
-                <div className="p-4">
-                  <div className="flex items-start gap-3">
-                    <span className="mono text-[11px] text-ink/60 mt-1.5 shrink-0">{String(idx + 1).padStart(2, "0")}</span>
-                    {u.avatar_url ? (
-                      <div className="w-10 h-10 shrink-0 overflow-hidden">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={u.avatar_url} alt={u.nama} className="w-full h-full object-cover" />
-                      </div>
-                    ) : (
-                      <div className="w-10 h-10 bg-brand-primary text-white flex items-center justify-center text-sm font-medium shrink-0">{u.nama?.charAt(0)?.toUpperCase() || "U"}</div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium truncate">{u.nama}</p>
-                      <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mt-0.5 truncate">{u.departemen_nama}</p>
-                    </div>
-                    <span className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 shrink-0 mt-1">
-                      {format(new Date(u.created_at), "dd.MM.yy", {
-                        locale: localeId,
-                      })}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="border-t border-brand-primary/20 px-4 py-3">
-                  <label className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 block mb-2">Role</label>
-                  <UserRoleSelect userId={u.id} currentRole={u.role} disabled={u.id === user.id} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
+        </div>
       ) : (
-        <div className="border border-dashed border-ink/25 p-8 md:p-12 text-center">
-          <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60">Belum ada user</p>
+        <div className="liquid-card p-10 text-center space-y-3">
+          <div className="w-11 h-11 rounded-2xl bg-ink/[0.05] text-ink/35 flex items-center justify-center mx-auto">
+            <Users size={20} />
+          </div>
+          <p className="text-sm sm:text-base font-semibold text-ink">Belum ada user terdaftar</p>
         </div>
       )}
-
-      <p className="mono text-[11px] uppercase tracking-[0.2em] text-ink/60">⚠ Role diri sendiri tidak bisa diubah</p>
     </div>
   );
 }

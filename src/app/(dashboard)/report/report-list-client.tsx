@@ -1,12 +1,25 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { format, parseISO, isSameMonth } from "date-fns";
-import { id as localeId } from "date-fns/locale";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
-import { Plus, Eye, Pencil, Printer, ArrowUpRight, CheckSquare, Square, X, Trash2, CheckCircle2, Clock, Calendar, Search, Filter } from "lucide-react";
+import {
+  ArrowUpRight,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Eye,
+  FileText,
+  Pencil,
+  Plus,
+  Printer,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 
 type ReportItem = {
   id: string;
@@ -23,25 +36,80 @@ type ReportItem = {
 type ReviewFilter = "all" | "reviewed" | "pending";
 type AttendanceFilter = "all" | "Present" | "Excused" | "Sick";
 
+const fullDateFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+const weekdayFmt = new Intl.DateTimeFormat("id-ID", {
+  weekday: "long",
+  timeZone: "Asia/Jakarta",
+});
+const dayNumFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit",
+  timeZone: "Asia/Jakarta",
+});
+const monthShortFmt = new Intl.DateTimeFormat("id-ID", {
+  month: "short",
+  timeZone: "Asia/Jakarta",
+});
+const reviewTitleFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "Asia/Jakarta",
+});
+
+function parseDateSafe(dateStr: string): Date {
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr);
+}
+
+function formatSafe(dateStr: string | null | undefined, fmt: Intl.DateTimeFormat): string {
+  if (!dateStr) return "";
+  const dt = parseDateSafe(dateStr);
+  return Number.isNaN(dt.getTime()) ? "" : fmt.format(dt);
+}
+
+function getAttendanceMeta(attendance?: string | null) {
+  if (attendance === "Excused") {
+    return { label: "Izin", dot: "bg-orange-500", pill: "bg-orange-50 text-orange-700" };
+  }
+  if (attendance === "Sick") {
+    return { label: "Sakit", dot: "bg-red-500", pill: "bg-red-50 text-red-600" };
+  }
+  return { label: "Hadir", dot: "bg-green-500", pill: "bg-green-50 text-green-700" };
+}
+
+const fieldClass =
+  "w-full h-[38px] rounded-xl bg-ink/[0.04] border border-ink/12 px-3 text-xs sm:text-sm text-ink placeholder:text-ink/35 focus:outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 transition-all";
+
 export default function ReportListClient({ reports: initialReports }: { reports: ReportItem[] }) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const [reports, setReports] = useState(initialReports);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  // Filter states
   const [search, setSearch] = useState("");
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all");
   const [attendanceFilter, setAttendanceFilter] = useState<AttendanceFilter>("all");
   const [monthFilter, setMonthFilter] = useState("");
 
-  // Apply filters
   const filteredReports = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return reports.filter((r) => {
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        const searchInText = [r.kendala, r.lesson_learned, r.catatan, ...r.report_activities.map((a) => a.deskripsi)].filter(Boolean).some((text) => text!.toLowerCase().includes(q));
-
-        if (!searchInText) return false;
+      if (q) {
+        const matched = [
+          r.kendala,
+          r.lesson_learned,
+          r.catatan,
+          ...r.report_activities.map((a) => a.deskripsi),
+        ]
+          .filter(Boolean)
+          .some((text) => text!.toLowerCase().includes(q));
+        if (!matched) return false;
       }
 
       if (reviewFilter === "reviewed" && !r.review) return false;
@@ -49,20 +117,25 @@ export default function ReportListClient({ reports: initialReports }: { reports:
 
       if (attendanceFilter !== "all" && r.attendance !== attendanceFilter) return false;
 
-      if (monthFilter) {
-        const reportDate = parseISO(r.tanggal);
-        const filterDate = parseISO(monthFilter + "-01");
-        if (!isSameMonth(reportDate, filterDate)) return false;
-      }
+      if (monthFilter && r.tanggal.slice(0, 7) !== monthFilter) return false;
 
       return true;
     });
   }, [reports, search, reviewFilter, attendanceFilter, monthFilter]);
 
-  const reviewedCount = reports.filter((r) => !!r.review).length;
-  const pendingCount = reports.length - reviewedCount;
+  const { reviewedCount, pendingCount } = useMemo(() => {
+    let reviewed = 0;
+    for (const r of reports) {
+      if (r.review) reviewed++;
+    }
+    return { reviewedCount: reviewed, pendingCount: reports.length - reviewed };
+  }, [reports]);
 
-  const activeFilterCount = [search ? 1 : 0, reviewFilter !== "all" ? 1 : 0, attendanceFilter !== "all" ? 1 : 0, monthFilter ? 1 : 0].reduce((s, n) => s + n, 0);
+  const activeFilterCount =
+    (search.trim() ? 1 : 0) +
+    (reviewFilter !== "all" ? 1 : 0) +
+    (attendanceFilter !== "all" ? 1 : 0) +
+    (monthFilter ? 1 : 0);
 
   const resetFilters = () => {
     setSearch("");
@@ -71,7 +144,8 @@ export default function ReportListClient({ reports: initialReports }: { reports:
     setMonthFilter("");
   };
 
-  const allSelected = filteredReports.length > 0 && filteredReports.every((r) => selected.has(r.id));
+  const allSelected =
+    filteredReports.length > 0 && filteredReports.every((r) => selected.has(r.id));
   const someSelected = selected.size > 0;
 
   const toggleOne = (id: string) => {
@@ -104,7 +178,10 @@ export default function ReportListClient({ reports: initialReports }: { reports:
       return n;
     });
 
-    const { error } = await supabase.from("reports").update({ deleted_at: new Date().toISOString() }).eq("id", id);
+    const { error } = await supabase
+      .from("reports")
+      .update({ deleted_at: new Date().toISOString() })
+      .eq("id", id);
 
     if (error) {
       setReports(prev);
@@ -125,7 +202,10 @@ export default function ReportListClient({ reports: initialReports }: { reports:
     setReports((r) => r.filter((x) => !selected.has(x.id)));
     setSelected(new Set());
 
-    const { error } = await supabase.from("reports").update({ deleted_at: new Date().toISOString() }).in("id", ids);
+    const { error } = await supabase
+      .from("reports")
+      .update({ deleted_at: new Date().toISOString() })
+      .in("id", ids);
 
     if (error) {
       setReports(prev);
@@ -142,329 +222,442 @@ export default function ReportListClient({ reports: initialReports }: { reports:
   }, [selected, someSelected]);
 
   return (
-    <div className="space-y-6 md:space-y-8">
-      {/* HEADER */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 md:pb-6 border-b border-brand-primary/25">
-        <div>
-          <div className="flex items-center gap-3 mb-3 flex-wrap">
-            <span className="mono text-[10px] uppercase tracking-[0.15em] text-brand-primary font-medium">Logbook</span>
-            <div className="h-px w-8 bg-brand-primary/30" />
-            <span className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">{String(reports.length).padStart(3, "0")} Entri</span>
+    <div className="space-y-3.5">
+      {/* COMPACT HEADER */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink leading-tight">
+              Logbook Saya
+            </h1>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-medium tabular-nums">
+              {reports.length} entri
+            </span>
           </div>
-          <h1 className="text-3xl sm:text-4xl font-light tracking-tight">
-            Logbook <span className="font-serif italic text-brand-primary">Saya</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-ink-muted mt-2">Cari, filter, dan kelola logbook kamu</p>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Cari, filter, cetak PDF, dan kelola seluruh catatan harianmu.
+          </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
-          <Link href="/report/calendar" className="flex items-center gap-1.5 border border-brand-primary/30 hover:bg-ink/[0.03] transition-colors px-3 py-2.5 mono text-[10px] uppercase tracking-[0.15em]">
-            <Calendar size={12} /> Kalender
+          <Link
+            href="/report/calendar"
+            className="h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs sm:text-sm font-medium text-ink/80 bg-ink/[0.04] hover:bg-ink/[0.07] border border-ink/10 transition-colors"
+          >
+            <Calendar size={14} className="text-brand-primary" />
+            <span>Kalender</span>
           </Link>
-          <Link href="/trash" className="flex items-center gap-1.5 border border-brand-primary/30 hover:bg-ink/[0.03] transition-colors px-3 py-2.5 mono text-[10px] uppercase tracking-[0.15em]">
-            <Trash2 size={12} /> Sampah
+          <Link
+            href="/trash"
+            className="h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs sm:text-sm font-medium text-ink/80 bg-ink/[0.04] hover:bg-ink/[0.07] border border-ink/10 transition-colors"
+          >
+            <Trash2 size={14} className="text-ink/55" />
+            <span>Sampah</span>
           </Link>
-          <Link href="/report/new" className="flex items-center gap-2 bg-brand-primary text-white hover:bg-brand-hover transition-colors px-4 py-2.5 mono text-[10px] uppercase tracking-[0.15em]">
-            <Plus size={13} /> Buat
+          <Link
+            href="/report/new"
+            className="liquid-btn-primary h-[38px] inline-flex items-center gap-1.5 px-4 rounded-full text-xs sm:text-sm font-medium"
+          >
+            <Plus size={15} strokeWidth={2.4} />
+            <span>Buat baru</span>
           </Link>
         </div>
       </div>
 
-      {/* STATS BAR */}
+      {/* 3 CLICKABLE KPI FILTER CARDS */}
       {reports.length > 0 && (
-        <div className="grid grid-cols-2 gap-3">
-          <div className="border border-green-200 bg-green-50/50 p-3 flex items-center gap-3">
-            <CheckCircle2 size={16} className="text-green-700 shrink-0" />
-            <div>
-              <p className="mono text-[10px] uppercase tracking-[0.15em] text-green-800/70">Sudah Ditinjau</p>
-              <p className="text-lg font-light text-green-800">{reviewedCount} logbook</p>
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setReviewFilter("all")}
+            aria-pressed={reviewFilter === "all"}
+            className={`liquid-card p-3.5 sm:px-4 sm:py-3.5 text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
+              reviewFilter === "all"
+                ? "ring-2 ring-brand-primary/50"
+                : " opacity-85 hover:opacity-100"
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] sm:text-xs font-medium text-ink-muted truncate">Semua</p>
+              <p className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink tabular-nums leading-none mt-1">
+                {reports.length}
+              </p>
             </div>
-          </div>
-          <div className="border border-orange-200 bg-orange-50/50 p-3 flex items-center gap-3">
-            <Clock size={16} className="text-orange-600 shrink-0" />
-            <div>
-              <p className="mono text-[10px] uppercase tracking-[0.15em] text-orange-800/70">Belum Ditinjau</p>
-              <p className="text-lg font-light text-orange-800">{pendingCount} logbook</p>
+            <span className="hidden sm:flex w-9 h-9 rounded-xl bg-brand-primary/10 text-brand-primary items-center justify-center shrink-0">
+              <FileText size={16} />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setReviewFilter("reviewed")}
+            aria-pressed={reviewFilter === "reviewed"}
+            className={`liquid-card p-3.5 sm:px-4 sm:py-3.5 text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
+              reviewFilter === "reviewed"
+                ? "ring-2 ring-green-500/50"
+                : " opacity-85 hover:opacity-100"
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] sm:text-xs font-medium text-ink-muted truncate">Ditinjau</p>
+              <p className="text-2xl sm:text-3xl font-semibold tracking-tight text-green-700 tabular-nums leading-none mt-1">
+                {reviewedCount}
+              </p>
             </div>
-          </div>
+            <span className="hidden sm:flex w-9 h-9 rounded-xl bg-green-50 text-green-700 items-center justify-center shrink-0">
+              <CheckCircle2 size={16} />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setReviewFilter("pending")}
+            aria-pressed={reviewFilter === "pending"}
+            className={`liquid-card p-3.5 sm:px-4 sm:py-3.5 text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
+              reviewFilter === "pending"
+                ? "ring-2 ring-orange-500/50"
+                : " opacity-85 hover:opacity-100"
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] sm:text-xs font-medium text-ink-muted truncate">Belum</p>
+              <p className="text-2xl sm:text-3xl font-semibold tracking-tight text-orange-700 tabular-nums leading-none mt-1">
+                {pendingCount}
+              </p>
+            </div>
+            <span className="hidden sm:flex w-9 h-9 rounded-xl bg-orange-50 text-orange-600 items-center justify-center shrink-0">
+              <Clock size={16} />
+            </span>
+          </button>
         </div>
       )}
 
-      {/* SEARCH & FILTER */}
+      {/* SINGLE-ROW FILTER BAR */}
       {reports.length > 0 && (
-        <div className="border border-brand-primary/25 bg-white/40 p-4 md:p-5 space-y-4">
-          <div>
-            <label className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 block mb-2">Cari Logbook</label>
-            <div className="relative">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/40 pointer-events-none" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Ketik keyword: aktivitas, kendala, lesson learned..."
-                className="w-full bg-transparent border border-brand-primary/30 focus:border-brand-primary focus:outline-none py-2.5 pl-9 pr-9 text-sm transition-colors placeholder:text-ink/30"
-              />
-              {search && (
-                <button type="button" onClick={() => setSearch("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-ink/40 hover:text-ink transition-colors">
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-            {search && (
-              <p className="mono text-[10px] text-ink/60 mt-1.5">
-                {filteredReports.length} hasil untuk "{search}"
-              </p>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 block mb-2">Status Review</label>
-              <select
-                value={reviewFilter}
-                onChange={(e) => setReviewFilter(e.target.value as any)}
-                className="w-full bg-transparent border border-brand-primary/30 focus:border-brand-primary focus:outline-none py-2 px-3 text-sm transition-colors cursor-pointer"
-              >
-                <option value="all">Semua</option>
-                <option value="reviewed">Sudah Ditinjau</option>
-                <option value="pending">Belum Ditinjau</option>
-              </select>
+        <section className="liquid-card p-3 sm:p-3.5 space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+            <div className="sm:col-span-2 lg:col-span-6 space-y-1">
+              <label htmlFor="report-search" className="text-[11px] font-medium text-ink-muted pl-1">
+                Cari logbook
+              </label>
+              <div className="relative">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/40 pointer-events-none"
+                />
+                <input
+                  id="report-search"
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Cari aktivitas, kendala, atau lesson learned..."
+                  className={`${fieldClass} pl-9 pr-8`}
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    aria-label="Hapus pencarian"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-ink/45 hover:text-ink hover:bg-ink/[0.06] transition-colors"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div>
-              <label className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 block mb-2">Kehadiran</label>
+            <div className="lg:col-span-3 space-y-1">
+              <label htmlFor="filter-attendance" className="text-[11px] font-medium text-ink-muted pl-1">
+                Kehadiran
+              </label>
               <select
+                id="filter-attendance"
                 value={attendanceFilter}
-                onChange={(e) => setAttendanceFilter(e.target.value as any)}
-                className="w-full bg-transparent border border-brand-primary/30 focus:border-brand-primary focus:outline-none py-2 px-3 text-sm transition-colors cursor-pointer"
+                onChange={(e) => setAttendanceFilter(e.target.value as AttendanceFilter)}
+                className={`${fieldClass} cursor-pointer`}
               >
-                <option value="all">Semua</option>
-                <option value="Present">Present</option>
-                <option value="Excused">Excused</option>
-                <option value="Sick">Sick</option>
+                <option value="all" className="bg-paper text-ink">
+                  Semua kehadiran
+                </option>
+                <option value="Present" className="bg-paper text-ink">
+                  Hadir
+                </option>
+                <option value="Excused" className="bg-paper text-ink">
+                  Izin
+                </option>
+                <option value="Sick" className="bg-paper text-ink">
+                  Sakit
+                </option>
               </select>
             </div>
 
-            <div>
-              <label className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 block mb-2">Bulan</label>
+            <div className="lg:col-span-3 space-y-1">
+              <label htmlFor="filter-month" className="text-[11px] font-medium text-ink-muted pl-1">
+                Bulan
+              </label>
               <input
+                id="filter-month"
                 type="month"
                 value={monthFilter}
                 onChange={(e) => setMonthFilter(e.target.value)}
-                className="w-full bg-transparent border border-brand-primary/30 focus:border-brand-primary focus:outline-none py-2 px-3 text-sm transition-colors font-mono"
+                className={`${fieldClass} dark:[color-scheme:dark]`}
               />
             </div>
           </div>
 
           {activeFilterCount > 0 && (
-            <div className="flex items-center justify-between gap-2 pt-3 border-t border-brand-primary/20 flex-wrap">
-              <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">
-                <Filter size={11} className="inline mr-1" />
-                {activeFilterCount} filter aktif · {filteredReports.length}/{reports.length} hasil
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-ink/[0.08] flex-wrap">
+              <p className="text-[11px] text-ink-muted tabular-nums">
+                Menampilkan <span className="font-semibold text-ink">{filteredReports.length}</span>{" "}
+                dari {reports.length} logbook ({activeFilterCount} filter aktif)
               </p>
-              <button type="button" onClick={resetFilters} className="flex items-center gap-1 mono text-[10px] uppercase tracking-[0.15em] text-red-600 hover:text-red-700 transition-colors">
-                <X size={11} /> Reset Semua
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-red-50 text-red-600 hover:opacity-85 transition-opacity"
+              >
+                <X size={12} />
+                <span>Reset</span>
               </button>
             </div>
           )}
-        </div>
+        </section>
       )}
 
-      {/* TOOLBAR */}
+      {/* COMPACT BULK TOOLBAR */}
       {filteredReports.length > 0 && (
-        <div className="flex items-center justify-between gap-3 px-4 py-3 border border-brand-primary/25 bg-white/40 flex-wrap">
-          <button type="button" onClick={toggleAll} className="flex items-center gap-2 mono text-[10px] uppercase tracking-[0.15em] text-ink/70 hover:text-brand-primary transition-colors shrink-0">
-            {allSelected ? <CheckSquare size={14} className="text-brand-primary" /> : <Square size={14} />}
-            <span className="hidden sm:inline">{allSelected ? "Batal Pilih Semua" : "Pilih Semua"}</span>
-            <span className="sm:hidden">{allSelected ? "Batal" : "Semua"}</span>
+        <div className="liquid-card px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+          <button
+            type="button"
+            onClick={toggleAll}
+            className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-ink/80 hover:text-brand-primary transition-colors shrink-0"
+          >
+            <span
+              className={`w-4.5 h-4.5 rounded-md border flex items-center justify-center transition-colors ${
+                allSelected
+                  ? "bg-brand-primary border-brand-primary text-white"
+                  : "border-ink/25 bg-ink/[0.03]"
+              }`}
+            >
+              {allSelected && <Check size={12} strokeWidth={3} />}
+            </span>
+            <span>{allSelected ? "Batal pilih semua" : "Pilih semua"}</span>
           </button>
 
           {someSelected ? (
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="mono text-[10px] uppercase tracking-[0.15em] text-brand-primary font-medium">{selected.size} dipilih</span>
-              <button type="button" onClick={clearSelection} className="flex items-center gap-1 mono text-[10px] uppercase tracking-[0.15em] text-ink/60 hover:text-red-600 transition-colors">
-                <X size={12} />
-                <span className="hidden sm:inline">Batal</span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="px-2.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-semibold tabular-nums">
+                {selected.size} dipilih
+              </span>
+              <button
+                type="button"
+                onClick={clearSelection}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium text-ink/70 bg-ink/[0.04] hover:bg-ink/[0.08] transition-colors"
+              >
+                <X size={11} />
+                <span>Batal</span>
               </button>
-              <Link href={bulkPrintUrl} className="flex items-center gap-1.5 bg-brand-primary text-white hover:bg-brand-hover transition-colors px-3 py-1.5 mono text-[10px] uppercase tracking-[0.15em]">
-                <Printer size={12} /> Print
+              <Link
+                href={bulkPrintUrl}
+                className="liquid-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium"
+              >
+                <Printer size={12} />
+                <span>Cetak</span>
               </Link>
-              <button type="button" onClick={handleBulkDelete} className="flex items-center gap-1.5 bg-red-600 text-white hover:bg-red-700 transition-colors px-3 py-1.5 mono text-[10px] uppercase tracking-[0.15em]">
-                <Trash2 size={12} /> Hapus ({selected.size})
+              <button
+                type="button"
+                onClick={handleBulkDelete}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-red-600 text-white hover:bg-red-700 transition-colors"
+              >
+                <Trash2 size={12} />
+                <span>Hapus ({selected.size})</span>
               </button>
             </div>
           ) : (
-            <span className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">Ceklis untuk print atau hapus sekaligus</span>
+            <span className="text-[11px] text-ink-muted hidden sm:inline">
+              Centang logbook untuk cetak PDF atau hapus sekaligus
+            </span>
           )}
         </div>
       )}
 
       {/* LIST */}
       {filteredReports.length === 0 ? (
-        <div className="border border-dashed border-brand-primary/30 p-8 md:p-12 text-center">
+        <div className="liquid-card p-10 text-center space-y-3">
           {reports.length === 0 ? (
             <>
-              <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-4">Belum ada logbook</p>
-              <Link href="/report/new" className="inline-flex items-center gap-2 bg-brand-primary text-white hover:bg-brand-hover transition-colors px-5 py-3 mono text-[10px] uppercase tracking-[0.15em]">
-                Buat logbook pertama
-                <ArrowUpRight size={13} />
+              <div className="w-11 h-11 rounded-2xl bg-ink/[0.05] text-ink/40 flex items-center justify-center mx-auto">
+                <Calendar size={20} />
+              </div>
+              <div>
+                <p className="text-sm sm:text-base font-semibold text-ink">Belum ada logbook</p>
+                <p className="text-xs text-ink-muted mt-1">
+                  Catat aktivitas harian pertamamu untuk mulai menyusun arsip.
+                </p>
+              </div>
+              <Link
+                href="/report/new"
+                className="liquid-btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-medium"
+              >
+                <span>Buat logbook pertama</span>
+                <ArrowUpRight size={14} />
               </Link>
             </>
           ) : (
             <>
-              <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-2">Tidak ada hasil</p>
-              <p className="text-xs text-ink-muted mb-4">Coba ubah filter atau reset</p>
-              <button type="button" onClick={resetFilters} className="inline-flex items-center gap-1.5 border border-brand-primary/30 hover:bg-ink/[0.03] transition-colors px-4 py-2 mono text-[10px] uppercase tracking-[0.15em]">
-                <X size={11} /> Reset Filter
+              <div className="w-11 h-11 rounded-2xl bg-ink/[0.05] text-ink/40 flex items-center justify-center mx-auto">
+                <Search size={18} />
+              </div>
+              <div>
+                <p className="text-sm sm:text-base font-semibold text-ink">
+                  Tidak ada hasil yang cocok
+                </p>
+                <p className="text-xs text-ink-muted mt-1">
+                  Coba ubah kata kunci atau reset filter yang sedang aktif.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium bg-ink/[0.05] hover:bg-ink/[0.08] border border-ink/10 text-ink transition-colors"
+              >
+                <X size={13} />
+                <span>Reset filter</span>
               </button>
             </>
           )}
         </div>
       ) : (
-        <>
-          {/* Desktop */}
-          <div className="hidden md:block border border-brand-primary/25 bg-white/40">
-            <div className="grid grid-cols-12 px-5 py-3 border-b border-brand-primary/25 mono text-[10px] uppercase tracking-[0.2em] text-ink/60">
-              <div className="col-span-1">#</div>
-              <div className="col-span-5">Tanggal</div>
-              <div className="col-span-2">Aktivitas</div>
-              <div className="col-span-1">Review</div>
-              <div className="col-span-3 text-right">Aksi</div>
-            </div>
+        <div className="liquid-card p-1.5 sm:p-2 divide-y divide-ink/[0.06]">
+          {filteredReports.map((r) => {
+            const isChecked = selected.has(r.id);
+            const isReviewed = !!r.review;
+            const dateText = formatSafe(r.tanggal, fullDateFmt);
+            const weekdayText = formatSafe(r.tanggal, weekdayFmt);
+            const dayNum = formatSafe(r.tanggal, dayNumFmt);
+            const monthShort = formatSafe(r.tanggal, monthShortFmt);
+            const activityCount = r.report_activities?.length || 0;
+            const reviewTitle = r.review ? formatSafe(r.review.reviewed_at, reviewTitleFmt) : "";
+            const attendance = getAttendanceMeta(r.attendance);
 
-            {filteredReports.map((r, idx) => {
-              const isChecked = selected.has(r.id);
-              const isReviewed = !!r.review;
-
-              return (
-                <div key={r.id} className={`grid grid-cols-12 px-5 py-4 border-b last:border-0 border-ink/10 items-center transition-colors group ${isChecked ? "bg-brand-primary/[0.06]" : "hover:bg-brand-primary/[0.03]"}`}>
-                  <div className="col-span-1 flex items-center gap-3">
-                    <button type="button" onClick={() => toggleOne(r.id)} className="text-ink/60 hover:text-brand-primary transition-colors shrink-0">
-                      {isChecked ? <CheckSquare size={16} className="text-brand-primary" /> : <Square size={16} />}
-                    </button>
-                    <span className="mono text-[11px] text-ink/60">{String(idx + 1).padStart(2, "0")}</span>
-                  </div>
-                  <div className="col-span-5">
-                    <Link href={`/report/${r.id}`} className="block">
-                      <p className="font-serif italic text-lg leading-none group-hover:text-brand-primary transition-colors">
-                        {format(new Date(r.tanggal), "d MMMM yyyy", {
-                          locale: localeId,
-                        })}
-                      </p>
-                      <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mt-1">
-                        {format(new Date(r.tanggal), "EEEE", {
-                          locale: localeId,
-                        })}
-                      </p>
-                    </Link>
-                  </div>
-                  <div className="col-span-2">
-                    <span className="mono text-[11px] text-ink-muted">{String(r.report_activities?.length || 0).padStart(2, "0")} entri</span>
-                  </div>
-                  <div className="col-span-1">
-                    {isReviewed ? (
-                      <span title={r.review ? format(new Date(r.review.reviewed_at), "d MMM yyyy HH:mm", { locale: localeId }) : ""} className="inline-flex items-center gap-1 mono text-[9px] uppercase tracking-[0.1em] text-green-700">
-                        <CheckCircle2 size={12} /> Ya
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 mono text-[9px] uppercase tracking-[0.1em] text-orange-600">
-                        <Clock size={12} /> Belum
-                      </span>
-                    )}
-                  </div>
-                  <div className="col-span-3 flex justify-end gap-1">
-                    <Link href={`/report/${r.id}`} title="Lihat" className="p-2 hover:bg-brand-primary/10 text-brand-primary transition-colors">
-                      <Eye size={14} />
-                    </Link>
-                    <Link href={`/report/${r.id}/edit`} title="Edit" className="p-2 hover:bg-yellow-100 text-yellow-700 transition-colors">
-                      <Pencil size={14} />
-                    </Link>
-                    <Link href={`/report/${r.id}/print`} title="Print PDF" className="p-2 hover:bg-green-100 text-green-700 transition-colors">
-                      <Printer size={14} />
-                    </Link>
-                    <button type="button" onClick={() => handleDelete(r.id)} title="Hapus" className="p-2 hover:bg-red-100 text-red-600 transition-colors">
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Mobile */}
-          <div className="md:hidden space-y-3">
-            {filteredReports.map((r) => {
-              const isChecked = selected.has(r.id);
-              const isReviewed = !!r.review;
-
-              return (
-                <div key={r.id} className={`border bg-white/40 transition-colors ${isChecked ? "border-brand-primary bg-brand-primary/[0.06]" : "border-brand-primary/25"}`}>
-                  <div className="flex items-stretch">
+            return (
+              <div
+                key={r.id}
+                className={`px-2.5 py-2.5 sm:px-3 sm:py-2.5 first:rounded-t-2xl last:rounded-b-2xl transition-colors ${
+                  isChecked ? "bg-brand-primary/10" : "hover:bg-ink/[0.03]"
+                }`}
+              >
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-4">
+                  {/* Left: Checkbox + Date Badge + Info */}
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                     <button
                       type="button"
                       onClick={() => toggleOne(r.id)}
-                      className={`flex items-center justify-center px-3 border-r transition-colors shrink-0 ${isChecked ? "border-brand-primary bg-brand-primary text-white" : "border-brand-primary/25 text-ink/60"}`}
+                      aria-label={`Pilih logbook ${dateText}`}
+                      aria-pressed={isChecked}
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                        isChecked
+                          ? "bg-brand-primary text-white"
+                          : "bg-ink/[0.04] hover:bg-ink/[0.08] text-transparent border border-ink/12"
+                      }`}
                     >
-                      {isChecked ? <CheckSquare size={18} /> : <Square size={18} />}
+                      <Check size={13} strokeWidth={3} />
                     </button>
 
-                    <Link href={`/report/${r.id}`} className="block p-4 flex-1 min-w-0 active:bg-brand-primary/[0.05]">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap mb-1">
-                            <p className="font-serif italic text-base leading-tight">
-                              {format(new Date(r.tanggal), "d MMMM yyyy", {
-                                locale: localeId,
-                              })}
-                            </p>
-                            {isReviewed ? (
-                              <span className="inline-flex items-center gap-1 mono text-[9px] uppercase tracking-[0.1em] text-green-700 px-1.5 py-0.5 bg-green-50 border border-green-200">
-                                <CheckCircle2 size={10} /> Ditinjau
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 mono text-[9px] uppercase tracking-[0.1em] text-orange-600 px-1.5 py-0.5 bg-orange-50 border border-orange-200">
-                                <Clock size={10} /> Belum
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 mt-1 flex-wrap">
-                            <span className="mono text-[9px] uppercase tracking-[0.15em] text-ink/60">
-                              {format(new Date(r.tanggal), "EEEE", {
-                                locale: localeId,
-                              })}
-                            </span>
-                            <span className="mono text-[9px] text-ink/30">·</span>
-                            <span className="mono text-[9px] uppercase tracking-[0.15em] text-ink/60">{String(r.report_activities?.length || 0).padStart(2, "0")} entri</span>
-                          </div>
-                        </div>
-                        <ArrowUpRight size={14} className="text-ink/30 shrink-0 mt-1" />
+                    <Link
+                      href={`/report/${r.id}`}
+                      className="flex items-center gap-3 min-w-0 flex-1 group"
+                    >
+                      <div className="w-10 h-10 rounded-xl bg-brand-primary/10 text-brand-primary flex flex-col items-center justify-center shrink-0 leading-none">
+                        <span className="text-xs font-semibold tabular-nums">{dayNum}</span>
+                        <span className="text-[10px] opacity-80 mt-0.5">{monthShort}</span>
                       </div>
+
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13px] sm:text-sm font-semibold text-ink truncate group-hover:text-brand-primary transition-colors">
+                          {dateText}
+                        </p>
+                        <p className="text-[11px] text-ink-muted flex items-center gap-1.5 mt-0.5 truncate">
+                          <span>{weekdayText}</span>
+                          <span className="opacity-40">·</span>
+                          <span className="tabular-nums">{activityCount} aktivitas</span>
+                        </p>
+                      </div>
+
+                      <ChevronRight
+                        size={15}
+                        className="md:hidden text-ink/30 group-hover:text-brand-primary shrink-0"
+                      />
                     </Link>
                   </div>
 
-                  <div className="flex border-t border-brand-primary/20 divide-x divide-ink/10">
-                    <Link href={`/report/${r.id}`} className="flex-1 flex items-center justify-center gap-1.5 py-3 text-brand-primary active:bg-brand-primary/10 transition-colors">
-                      <Eye size={13} />
-                      <span className="mono text-[9px] uppercase tracking-[0.15em]">Lihat</span>
-                    </Link>
-                    <Link href={`/report/${r.id}/edit`} className="flex-1 flex items-center justify-center gap-1.5 py-3 text-yellow-700 active:bg-yellow-50 transition-colors">
-                      <Pencil size={13} />
-                      <span className="mono text-[9px] uppercase tracking-[0.15em]">Edit</span>
-                    </Link>
-                    <Link href={`/report/${r.id}/print`} className="flex-1 flex items-center justify-center gap-1.5 py-3 text-green-700 active:bg-green-50 transition-colors">
-                      <Printer size={13} />
-                      <span className="mono text-[9px] uppercase tracking-[0.15em]">Print</span>
-                    </Link>
-                    <button type="button" onClick={() => handleDelete(r.id)} className="flex-1 flex items-center justify-center gap-1.5 py-3 text-red-600 active:bg-red-50 transition-colors">
-                      <Trash2 size={13} />
-                      <span className="mono text-[9px] uppercase tracking-[0.15em]">Hapus</span>
-                    </button>
+                  {/* Right: Status Pills + Actions */}
+                  <div className="flex items-center justify-between md:justify-end gap-2 pl-9.5 md:pl-0 flex-wrap shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${attendance.pill}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${attendance.dot}`} />
+                        {attendance.label}
+                      </span>
+
+                      {isReviewed ? (
+                        <span
+                          title={reviewTitle ? `Ditinjau pada ${reviewTitle}` : "Sudah ditinjau"}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-green-50 text-green-700"
+                        >
+                          <CheckCircle2 size={11} />
+                          <span>Ditinjau</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-orange-50 text-orange-700">
+                          <Clock size={11} />
+                          <span>Belum</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Link
+                        href={`/report/${r.id}`}
+                        title="Lihat detail"
+                        aria-label={`Lihat logbook ${dateText}`}
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-brand-primary bg-brand-primary/[0.08] hover:bg-brand-primary/15 transition-colors"
+                      >
+                        <Eye size={14} />
+                      </Link>
+                      <Link
+                        href={`/report/${r.id}/edit`}
+                        title="Edit logbook"
+                        aria-label={`Edit logbook ${dateText}`}
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-ink/70 bg-ink/[0.04] hover:text-brand-primary hover:bg-brand-primary/12 transition-colors"
+                      >
+                        <Pencil size={14} />
+                      </Link>
+                      <Link
+                        href={`/report/${r.id}/print`}
+                        title="Cetak PDF"
+                        aria-label={`Cetak PDF logbook ${dateText}`}
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-green-700 bg-green-50 hover:opacity-80 transition-opacity"
+                      >
+                        <Printer size={14} />
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(r.id)}
+                        title="Hapus ke sampah"
+                        aria-label={`Hapus logbook ${dateText}`}
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-red-600 bg-red-50 hover:opacity-80 transition-opacity"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        </>
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );

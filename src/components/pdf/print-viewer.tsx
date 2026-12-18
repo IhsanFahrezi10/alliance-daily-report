@@ -1,49 +1,80 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PDFDownloadLink, PDFViewer } from "@react-pdf/renderer";
-import { Download, FileText } from "lucide-react";
+import { Download, Eye, EyeOff, FileText, Loader2 } from "lucide-react";
 import DailyReportPDF, { ReportPdfData } from "@/components/pdf/daily-report-pdf";
 
-export default function PrintViewer({ report, filename }: { report: ReportPdfData; filename: string }) {
-  // Memoize PDF Document biar nggak re-render tiap parent render
+export default function PrintViewer({
+  report,
+  filename,
+}: {
+  report: ReportPdfData;
+  filename: string;
+}) {
+  const [mounted, setMounted] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+    setShowPreview(window.innerWidth >= 768);
+  }, []);
+
   const pdfDocument = useMemo(() => <DailyReportPDF report={report} />, [report]);
 
   return (
-    <>
-      {/* HEADER ACTION */}
-      <div className="flex items-center justify-end pb-4">
-        <PDFDownloadLink document={pdfDocument} fileName={filename} className="flex items-center gap-2 bg-brand-primary text-white hover:bg-brand-hover transition-colors px-5 py-3 mono text-[10px] uppercase tracking-[0.2em]">
-          {({ loading }) =>
-            loading ? (
-              "Menyiapkan..."
-            ) : (
-              <>
-                <Download size={13} /> Download PDF
-              </>
-            )
-          }
-        </PDFDownloadLink>
+    <div className="space-y-4">
+      <div className="flex items-center justify-end gap-2.5 flex-wrap">
+        <button
+          type="button"
+          onClick={() => setShowPreview((v) => !v)}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-ink/[0.05] hover:bg-ink/[0.09] border border-ink/10 text-xs sm:text-sm font-medium text-ink/85 transition-colors"
+        >
+          {showPreview ? <EyeOff size={15} /> : <Eye size={15} />}
+          <span>{showPreview ? "Tutup preview" : "Preview PDF"}</span>
+        </button>
+
+        {mounted && (
+          <PDFDownloadLink
+            document={pdfDocument}
+            fileName={filename}
+            className="liquid-btn-primary inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-medium"
+          >
+            {({ loading }) =>
+              loading ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" />
+                  <span>Menyiapkan...</span>
+                </>
+              ) : (
+                <>
+                  <Download size={14} />
+                  <span>Download PDF</span>
+                </>
+              )
+            }
+          </PDFDownloadLink>
+        )}
       </div>
 
-      {/* PREVIEW */}
-      <div className="border border-brand-primary/25 bg-white">
-        <div className="px-4 md:px-5 py-3 border-b border-brand-primary/25 flex items-center gap-2 mono text-[9px] md:text-[10px] uppercase tracking-[0.2em] text-ink/50 overflow-hidden">
-          <FileText size={12} className="shrink-0" />
-          <span className="truncate">Preview — {filename}</span>
-        </div>
-
-        <div className="md:hidden">
-          <PDFViewer width="100%" height="600" showToolbar={false}>
-            {pdfDocument}
-          </PDFViewer>
-        </div>
-        <div className="hidden md:block">
-          <PDFViewer width="100%" height="900" showToolbar={false}>
-            {pdfDocument}
-          </PDFViewer>
-        </div>
-      </div>
-    </>
+      {mounted && showPreview && (
+        <section className="liquid-card overflow-hidden">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-ink/10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0 text-xs sm:text-sm text-ink-muted">
+              <FileText size={15} className="text-brand-primary shrink-0" />
+              <span className="truncate font-medium text-ink/85">{filename}</span>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-ink/[0.06] text-ink-muted text-[10px] font-semibold shrink-0">
+              PDF
+            </span>
+          </div>
+          <div className="h-[540px] md:h-[860px] bg-white">
+            <PDFViewer width="100%" height="100%" showToolbar={false}>
+              {pdfDocument}
+            </PDFViewer>
+          </div>
+        </section>
+      )}
+    </div>
   );
 }

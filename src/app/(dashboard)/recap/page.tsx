@@ -1,204 +1,377 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { PDFDownloadLink, PDFViewer } from "@react-pdf/renderer";
 import { createClient } from "@/lib/supabase/client";
 import WeeklyReportPDF, { WeeklyReportData } from "@/components/pdf/weekly-report-pdf";
-import { format, startOfWeek, endOfWeek, subWeeks } from "date-fns";
-import { id as localeId } from "date-fns/locale";
-import { Download, FileText, ArrowLeft, Calendar } from "lucide-react";
-import Link from "next/link";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Calendar,
+  CalendarRange,
+  Download,
+  Eye,
+  EyeOff,
+  FileText,
+  Loader2,
+} from "lucide-react";
+
+const keyFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" });
+const longFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+const chipFmt = new Intl.DateTimeFormat("id-ID", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  timeZone: "Asia/Jakarta",
+});
+
+function getWeekRangeWIB(weekOffset = 0) {
+  const [y, m, d] = keyFmt.format(new Date()).split("-").map(Number);
+  const utcNoon = Date.UTC(y, m - 1, d, 12, 0, 0);
+  const dayOfWeek = new Date(utcNoon).getUTCDay();
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const monday = new Date(utcNoon + (diffToMonday + weekOffset * 7) * 86_400_000);
+  const sunday = new Date(monday.getTime() + 6 * 86_400_000);
+  return {
+    from: keyFmt.format(monday),
+    to: keyFmt.format(sunday),
+  };
+}
+
+function safeFormat(dateStr: string, fmt: Intl.DateTimeFormat): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return "—";
+  return fmt.format(new Date(`${dateStr}T12:00:00Z`));
+}
+
+const fieldClass =
+  "w-full h-[38px] rounded-xl bg-ink/[0.04] border border-ink/12 px-3 text-xs sm:text-sm text-ink focus:outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 transition-all tabular-nums dark:[color-scheme:dark]";
 
 export default function RecapPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
+  const thisWeekRange = useMemo(() => getWeekRangeWIB(0), []);
+  const lastWeekRange = useMemo(() => getWeekRangeWIB(-1), []);
+
+  const [mounted, setMounted] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
   const [loading, setLoading] = useState(true);
   const [reports, setReports] = useState<WeeklyReportData[]>([]);
   const [userName, setUserName] = useState("");
-
-  const today = new Date();
-  const mondayThisWeek = startOfWeek(today, { weekStartsOn: 1 });
-  const sundayThisWeek = endOfWeek(today, { weekStartsOn: 1 });
-
-  const [from, setFrom] = useState(format(mondayThisWeek, "yyyy-MM-dd"));
-  const [to, setTo] = useState(format(sundayThisWeek, "yyyy-MM-dd"));
-
-  const fetchData = async () => {
-    setLoading(true);
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) {
-      setLoading(false);
-      return;
-    }
-
-    const { data: reportsData } = await supabase
-      .from("reports")
-      .select(
-        `
-        *,
-        profiles:user_id (
-          nama, role, mentor_nama, batch, avatar_url,
-          departemen:departemen_id (nama)
-        ),
-        report_activities (*)
-      `,
-      )
-      .eq("user_id", user.id)
-      .is("deleted_at", null)
-      .gte("tanggal", from)
-      .lte("tanggal", to)
-      .order("tanggal", { ascending: true });
-
-    setReports((reportsData as WeeklyReportData[]) || []);
-
-    if (reportsData && reportsData.length > 0) {
-      setUserName((reportsData[0] as any).profiles?.nama || "");
-    } else {
-      const { data: profile } = await supabase.from("profiles").select("nama").eq("id", user.id).single();
-      setUserName(profile?.nama || "");
-    }
-
-    setLoading(false);
-  };
+  const [from, setFrom] = useState(thisWeekRange.from);
+  const [to, setTo] = useState(thisWeekRange.to);
 
   useEffect(() => {
-    fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to]);
+    setMounted(true);
+    setShowPreview(window.innerWidth >= 768);
+  }, []);
+
+  useEffect(() => {
+    if (!from || !to || from > to) return;
+    let cancelled = false;
+
+    const load = async () => {
+      setLoading(true);
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) {
+        if (!cancelled) setLoading(false);
+        return;
+      }
+
+      const { data: reportsData } = await supabase
+        .from("reports")
+        .select(
+          `
+          *,
+          profiles:user_id (
+            nama, role, mentor_nama, batch, avatar_url,
+            departemen:departemen_id (nama)
+          ),
+          report_activities (*)
+        `
+        )
+        .eq("user_id", user.id)
+        .is("deleted_at", null)
+        .gte("tanggal", from)
+        .lte("tanggal", to)
+        .order("tanggal", { ascending: true });
+
+      if (cancelled) return;
+
+      const list = (reportsData as WeeklyReportData[]) || [];
+      setReports(list);
+
+      if (list.length > 0) {
+        setUserName((list[0] as any).profiles?.nama || "");
+      } else {
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("nama")
+          .eq("id", user.id)
+          .single();
+        if (!cancelled) setUserName(profile?.nama || "");
+      }
+
+      setLoading(false);
+    };
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, from, to]);
 
   const setThisWeek = () => {
-    setFrom(format(mondayThisWeek, "yyyy-MM-dd"));
-    setTo(format(sundayThisWeek, "yyyy-MM-dd"));
+    setFrom(thisWeekRange.from);
+    setTo(thisWeekRange.to);
   };
 
   const setLastWeek = () => {
-    const lastMonday = startOfWeek(subWeeks(today, 1), { weekStartsOn: 1 });
-    const lastSunday = endOfWeek(subWeeks(today, 1), { weekStartsOn: 1 });
-    setFrom(format(lastMonday, "yyyy-MM-dd"));
-    setTo(format(lastSunday, "yyyy-MM-dd"));
+    setFrom(lastWeekRange.from);
+    setTo(lastWeekRange.to);
   };
 
-  const periodLabel = `${format(new Date(from), "d MMM yyyy", {
-    locale: localeId,
-  })} — ${format(new Date(to), "d MMM yyyy", {
-    locale: localeId,
-  })}`;
+  const isThisWeek = from === thisWeekRange.from && to === thisWeekRange.to;
+  const isLastWeek = from === lastWeekRange.from && to === lastWeekRange.to;
 
-  const filename = `Weekly-Report-${userName.replace(/\s+/g, "_")}-${from}_to_${to}.pdf`;
+  const periodLabel = useMemo(
+    () => `${safeFormat(from, longFmt)} — ${safeFormat(to, longFmt)}`,
+    [from, to]
+  );
+
+  const safeName = userName.trim().replace(/\s+/g, "_") || "Intern";
+  const filename = `Weekly-Report-${safeName}-${from}_to_${to}.pdf`;
+
+  const pdfDocument = useMemo(
+    () =>
+      reports.length > 0 ? (
+        <WeeklyReportPDF reports={reports} periodLabel={periodLabel} />
+      ) : null,
+    [reports, periodLabel]
+  );
+
+  const invalidRange = Boolean(from && to && from > to);
+  const canExport = !invalidRange && !loading && reports.length > 0;
 
   return (
-    <div className="max-w-6xl space-y-6 md:space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 md:pb-6 border-b border-brand-primary/25">
-        <div>
-          <div className="flex items-center gap-2 md:gap-3 mb-1.5 flex-wrap">
-            <span className="mono text-[11px] uppercase tracking-[0.15em] text-brand-primary font-medium">Rekap</span>
-            <div className="h-px w-6 md:w-8 bg-brand-primary" />
-            <span className="mono text-[11px] uppercase tracking-[0.2em] text-ink/60">{String(reports.length).padStart(2, "0")} Hari</span>
+    <div className="space-y-3.5">
+      {/* COMPACT HEADER */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink leading-tight">
+              Rekap Mingguan
+            </h1>
+            {!invalidRange && !loading && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-medium tabular-nums">
+                {reports.length} hari terisi
+              </span>
+            )}
           </div>
-          <h1 className="text-3xl sm:text-4xl font-light tracking-tight">
-            Rekap <span className="font-serif italic text-brand-primary">Mingguan</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-ink-muted mt-2">Gabungkan logbook 1 minggu jadi satu PDF siap print</p>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Gabungkan logbook harian dalam satu rentang tanggal menjadi PDF siap cetak.
+          </p>
         </div>
 
-        <Link href="/dashboard" className="flex items-center gap-1.5 mono text-[11px] uppercase tracking-[0.2em] text-ink/70 hover:text-brand-primary transition-colors shrink-0">
-          <ArrowLeft size={12} /> Kembali
+        <Link
+          href="/dashboard"
+          className="liquid-pill h-[36px] inline-flex items-center justify-center gap-1.5 px-4 rounded-full text-xs font-medium text-ink/80 hover:text-brand-primary transition-colors shrink-0 self-start sm:self-auto"
+        >
+          <ArrowLeft size={14} />
+          <span>Kembali</span>
         </Link>
       </div>
 
-      <div className="border border-brand-primary/25 bg-white/40 p-4 md:p-5 space-y-4">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="mono text-[11px] uppercase tracking-[0.2em] text-ink/70 shrink-0">Cepat:</span>
-          <button type="button" onClick={setThisWeek} className="mono text-[11px] uppercase tracking-[0.15em] border border-brand-primary/30 hover:bg-brand-primary hover:text-white hover:border-brand-primary transition-colors px-3 py-1.5">
-            Minggu Ini
-          </button>
-          <button type="button" onClick={setLastWeek} className="mono text-[11px] uppercase tracking-[0.15em] border border-brand-primary/30 hover:bg-brand-primary hover:text-white hover:border-brand-primary transition-colors px-3 py-1.5">
-            Minggu Lalu
-          </button>
-        </div>
+      {/* UNIFIED CONTROL BAR */}
+      <section className="liquid-card p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:items-end gap-2.5 flex-1">
+            <div className="space-y-1 lg:w-44">
+              <label htmlFor="recap-from" className="text-[11px] font-medium text-ink-muted pl-1">
+                Dari tanggal
+              </label>
+              <input
+                id="recap-from"
+                type="date"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+                className={fieldClass}
+              />
+            </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="mono text-[11px] uppercase tracking-[0.2em] text-ink/60 block mb-1.5">Dari</label>
-            <input
-              type="date"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-              className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-2.5 text-sm font-mono transition-colors"
-            />
+            <div className="space-y-1 lg:w-44">
+              <label htmlFor="recap-to" className="text-[11px] font-medium text-ink-muted pl-1">
+                Sampai tanggal
+              </label>
+              <input
+                id="recap-to"
+                type="date"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+                className={fieldClass}
+              />
+            </div>
+
+            <div className="sm:col-span-2 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={setThisWeek}
+                aria-pressed={isThisWeek}
+                className={`h-[38px] px-3.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                  isThisWeek
+                    ? "bg-brand-primary text-white shadow-sm"
+                    : "bg-ink/[0.04] hover:bg-ink/[0.08] border border-ink/10 text-ink/80"
+                }`}
+              >
+                Minggu ini
+              </button>
+              <button
+                type="button"
+                onClick={setLastWeek}
+                aria-pressed={isLastWeek}
+                className={`h-[38px] px-3.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                  isLastWeek
+                    ? "bg-brand-primary text-white shadow-sm"
+                    : "bg-ink/[0.04] hover:bg-ink/[0.08] border border-ink/10 text-ink/80"
+                }`}
+              >
+                Minggu lalu
+              </button>
+            </div>
           </div>
-          <div>
-            <label className="mono text-[11px] uppercase tracking-[0.2em] text-ink/60 block mb-1.5">Sampai</label>
-            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-2.5 text-sm font-mono transition-colors" />
-          </div>
+
+          {canExport && (
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setShowPreview((v) => !v)}
+                className="h-[38px] inline-flex items-center justify-center gap-1.5 px-4 rounded-full text-xs font-medium text-ink/80 bg-ink/[0.05] hover:bg-ink/[0.09] border border-ink/10 transition-colors whitespace-nowrap"
+              >
+                {showPreview ? <EyeOff size={14} /> : <Eye size={14} />}
+                <span>{showPreview ? "Tutup preview" : "Preview PDF"}</span>
+              </button>
+
+              {mounted && pdfDocument && (
+                <PDFDownloadLink
+                  document={pdfDocument}
+                  fileName={filename}
+                  className="liquid-btn-primary h-[38px] inline-flex items-center justify-center gap-1.5 px-4 rounded-full text-xs font-medium whitespace-nowrap"
+                >
+                  {({ loading: pdfLoading }) =>
+                    pdfLoading ? (
+                      <>
+                        <Loader2 size={13} className="animate-spin" />
+                        <span>Menyiapkan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download size={13} />
+                        <span>Download PDF</span>
+                      </>
+                    )
+                  }
+                </PDFDownloadLink>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 pt-2 border-t border-brand-primary/20">
-          <Calendar size={13} className="text-brand-primary shrink-0" />
-          <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60">Periode: {periodLabel}</p>
-          <span className="mono text-[11px] text-ink/30">·</span>
-          <p className="mono text-[11px] uppercase tracking-[0.15em] text-brand-primary font-medium">{reports.length} hari terisi</p>
-        </div>
-      </div>
+        <div className="pt-2.5 border-t border-ink/[0.08] flex items-center justify-between gap-2.5 flex-wrap">
+          {invalidRange ? (
+            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-red-600">
+              <AlertCircle size={13} className="shrink-0" />
+              <span>Tanggal &quot;Dari&quot; tidak boleh lebih besar dari &quot;Sampai&quot;.</span>
+            </p>
+          ) : (
+            <div className="flex items-center gap-2 flex-wrap text-xs">
+              <Calendar size={13} className="text-brand-primary shrink-0" />
+              <span className="text-ink-muted">Periode:</span>
+              <span className="font-medium text-ink tabular-nums">{periodLabel}</span>
+            </div>
+          )}
 
-      {loading ? (
-        <div className="border border-brand-primary/25 bg-white/40 p-12 text-center">
-          <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60">Memuat...</p>
-        </div>
-      ) : reports.length === 0 ? (
-        <div className="border border-dashed border-ink/25 p-12 text-center">
-          <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60 mb-2">Tidak ada logbook</p>
-          <p className="text-xs text-ink-muted">Belum ada logbook di periode ini. Coba ubah rentang tanggal atau isi logbook dulu.</p>
-        </div>
-      ) : (
-        <>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 flex-wrap">
+          {canExport && (
+            <div className="flex items-center gap-1.5 flex-wrap">
               {reports.map((r) => (
-                <span key={r.id} className="mono text-[10px] uppercase tracking-[0.15em] border border-brand-primary/30 px-2 py-1 text-ink/60">
-                  {format(new Date(r.tanggal), "EEE, d MMM", {
-                    locale: localeId,
-                  })}
+                <span
+                  key={r.id}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-ink/[0.04] border border-ink/10 text-[11px] font-medium text-ink/80 tabular-nums"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-brand-primary" />
+                  {safeFormat(r.tanggal, chipFmt)}
                 </span>
               ))}
             </div>
+          )}
+        </div>
+      </section>
 
-            <PDFDownloadLink
-              document={<WeeklyReportPDF reports={reports} periodLabel={periodLabel} />}
-              fileName={filename}
-              className="flex items-center justify-center gap-2 bg-brand-primary text-white hover:bg-brand-hover transition-colors px-5 py-3 mono text-[11px] uppercase tracking-[0.2em] shrink-0"
-            >
-              {({ loading }) =>
-                loading ? (
-                  "Menyiapkan..."
-                ) : (
-                  <>
-                    <Download size={13} /> Download PDF Mingguan
-                  </>
-                )
-              }
-            </PDFDownloadLink>
+      {/* BODY STATE */}
+      {invalidRange ? (
+        <div className="liquid-card p-10 text-center space-y-2.5">
+          <div className="w-11 h-11 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+            <AlertCircle size={20} />
           </div>
-
-          <div className="border border-brand-primary/25 bg-white">
-            <div className="px-4 md:px-5 py-3 border-b border-brand-primary/25 flex items-center gap-2 mono text-[10px] md:text-[10px] uppercase tracking-[0.2em] text-ink/70 overflow-hidden">
-              <FileText size={12} className="shrink-0" />
-              <span className="truncate">Preview — {filename}</span>
+          <p className="text-sm sm:text-base font-semibold text-ink">Rentang tanggal belum valid</p>
+          <p className="text-xs text-ink-muted">
+            Pastikan tanggal awal lebih kecil atau sama dengan tanggal akhir.
+          </p>
+        </div>
+      ) : loading ? (
+        <div className="liquid-card p-12 flex flex-col items-center justify-center gap-2.5 text-center">
+          <Loader2 size={22} className="animate-spin text-brand-primary" />
+          <p className="text-xs sm:text-sm font-medium text-ink-muted">Memuat data rekap mingguan...</p>
+        </div>
+      ) : !from || !to ? (
+        <div className="liquid-card p-10 text-center space-y-2">
+          <p className="text-sm sm:text-base font-semibold text-ink">Pilih tanggal terlebih dahulu</p>
+          <p className="text-xs text-ink-muted">
+            Lengkapi kedua kolom tanggal untuk mulai membuat rekap PDF.
+          </p>
+        </div>
+      ) : reports.length === 0 ? (
+        <div className="liquid-card p-10 text-center space-y-2.5">
+          <div className="w-11 h-11 rounded-2xl bg-ink/[0.05] text-ink/35 flex items-center justify-center mx-auto">
+            <CalendarRange size={20} />
+          </div>
+          <div>
+            <p className="text-sm sm:text-base font-semibold text-ink">
+              Tidak ada logbook di periode ini
+            </p>
+            <p className="text-xs text-ink-muted mt-1">
+              Coba geser rentang tanggal atau isi logbook harian terlebih dahulu.
+            </p>
+          </div>
+        </div>
+      ) : (
+        mounted &&
+        showPreview &&
+        pdfDocument && (
+          <section className="liquid-card overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-ink/10 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-6.5 h-6.5 rounded-lg bg-brand-primary/10 text-brand-primary flex items-center justify-center shrink-0">
+                  <FileText size={13} />
+                </span>
+                <span className="text-xs font-medium text-ink truncate">{filename}</span>
+              </div>
+              <span className="hidden sm:inline-flex px-2.5 py-0.5 rounded-full bg-ink/[0.05] text-[10px] font-medium text-ink-muted shrink-0">
+                Preview A4
+              </span>
             </div>
-
-            <div className="md:hidden">
-              <PDFViewer width="100%" height="600" showToolbar={false}>
-                <WeeklyReportPDF reports={reports} periodLabel={periodLabel} />
+            <div className="h-[540px] md:h-[820px] bg-white">
+              <PDFViewer width="100%" height="100%" showToolbar={false}>
+                {pdfDocument}
               </PDFViewer>
             </div>
-            <div className="hidden md:block">
-              <PDFViewer width="100%" height="900" showToolbar={false}>
-                <WeeklyReportPDF reports={reports} periodLabel={periodLabel} />
-              </PDFViewer>
-            </div>
-          </div>
-        </>
+          </section>
+        )
       )}
     </div>
   );

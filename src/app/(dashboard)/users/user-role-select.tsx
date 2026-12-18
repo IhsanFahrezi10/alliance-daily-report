@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { ChevronDown, Loader2 } from "lucide-react";
 
 type Props = {
   userId: string;
@@ -13,14 +14,13 @@ type Props = {
 
 export default function UserRoleSelect({ userId, currentRole, disabled }: Props) {
   const router = useRouter();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const [role, setRole] = useState(currentRole);
   const [loading, setLoading] = useState(false);
 
   const handleChange = async (newRole: string) => {
     setLoading(true);
     const { error } = await supabase.from("profiles").update({ role: newRole }).eq("id", userId);
-
     setLoading(false);
 
     if (error) {
@@ -34,19 +34,35 @@ export default function UserRoleSelect({ userId, currentRole, disabled }: Props)
   };
 
   if (disabled) {
-    return <span className="inline-flex mono text-[11px] uppercase tracking-[0.15em] bg-ink/[0.06] text-ink/60 px-2.5 py-1.5">{role.replace("_", " ")} — kamu</span>;
+    return (
+      <span className="inline-flex items-center px-3 py-1.5 rounded-full bg-ink/[0.06] text-ink/70 text-xs font-medium capitalize">
+        {role.replace(/_/g, " ")} · kamu
+      </span>
+    );
   }
 
   return (
-    <select
-      value={role}
-      onChange={(e) => handleChange(e.target.value)}
-      disabled={loading}
-      className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-1.5 text-xs mono uppercase tracking-[0.1em] transition-colors cursor-pointer disabled:opacity-50"
-    >
-      <option value="user">User</option>
-      <option value="admin">Admin</option>
-      <option value="super_admin">Super Admin</option>
-    </select>
+    <div className="relative">
+      <select
+        value={role}
+        onChange={(e) => handleChange(e.target.value)}
+        disabled={loading}
+        aria-label="Pilih role user"
+        className="w-full appearance-none rounded-full bg-ink/[0.04] border border-ink/12 pl-3.5 pr-8 py-1.5 text-xs font-medium text-ink focus:outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 transition-all cursor-pointer disabled:opacity-60"
+      >
+        <option value="user" className="bg-paper text-ink">
+          User
+        </option>
+        <option value="admin" className="bg-paper text-ink">
+          Admin
+        </option>
+        <option value="super_admin" className="bg-paper text-ink">
+          Super Admin
+        </option>
+      </select>
+      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-ink/50">
+        {loading ? <Loader2 size={13} className="animate-spin" /> : <ChevronDown size={13} />}
+      </span>
+    </div>
   );
 }

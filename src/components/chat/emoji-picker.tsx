@@ -1,37 +1,84 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { Smile, Search, X } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Search, Smile, X } from "lucide-react";
 
 const EMOJI_CATEGORIES = [
   {
     name: "Populer",
-    emojis: ["🔥", "😂", "👍", "❤️", "🎉", "🚀", "👏", "🙏", "🥳", "😎", "🤔", "💡", "⚡", "☕", "👀", "💯", "🙌", "✨"],
+    emojis: [
+      "🔥", "😂", "👍", "❤️", "🎉", "🚀", "👏", "🙏", "🥳", "😎", "🤔", "💡", "⚡", "☕", "👀",
+      "💯", "🙌", "✨",
+    ],
   },
   {
     name: "Ekspresi",
     emojis: [
-      "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃", "😉", "😊", "😇", "🥰", "😍", "🤩", "😘", "😗",
-      "😋", "😛", "😜", "🤪", "😝", "🤗", "🤭", "🤫", "🤔", "🤐", "🤨", "😐", "😑", "😶", "😏", "😒", "🙄", "😬",
-      "😌", "😔", "😪", "😴", "😷", "🤒", "🤕", "🤢", "🥵", "🥶", "🥴", "😵", "🤯", "🤠", "🥳", "😎", "🤓", "🧐",
+      "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃", "😉", "😊", "😇", "🥰", "😍",
+      "🤩", "😘", "😗", "😋", "😛", "😜", "🤪", "😝", "🤗", "🤭", "🤫", "🤔", "🤐", "🤨", "😐",
+      "😑", "😶", "😏", "😒", "🙄", "😬", "😌", "😔", "😪", "😴", "😷", "🤒", "🤕", "🤢", "🥵",
+      "🥶", "🥴", "😵", "🤯", "🤠", "🥳", "😎", "🤓", "🧐",
     ],
   },
   {
     name: "Gestur",
     emojis: [
-      "👍", "👎", "👊", "✊", "🤛", "🤜", "🤞", "✌️", "🤟", "🤘", "👌", "🤏", "👈", "👉", "👆", "👇", "✋", "🤚",
-      "🖐", "👋", "🤙", "💪", "🙏", "👏", "🤝", "🙌", "👐", "🤲",
+      "👍", "👎", "👊", "✊", "🤛", "🤜", "🤞", "✌️", "🤟", "🤘", "👌", "🤏", "👈", "👉", "👆",
+      "👇", "✋", "🤚", "🖐", "👋", "🤙", "💪", "🙏", "👏", "🤝", "🙌", "👐", "🤲",
     ],
   },
   {
     name: "Simbol & Benda",
     emojis: [
-      "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "💔", "❣️", "💕", "✨", "⭐️", "🌟", "🔥", "⚡", "💡", "📌",
-      "📝", "📅", "⏰", "🎯", "🚀", "💻", "📱", "☕", "🍕", "🍔", "🍿", "🎉", "🏆", "🥇", "💯",
+      "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "💔", "❣️", "💕", "✨", "⭐️", "🌟", "🔥",
+      "⚡", "💡", "📌", "📝", "📅", "⏰", "🎯", "🚀", "💻", "📱", "☕", "🍕", "🍔", "🍿", "🎉",
+      "🏆", "🥇", "💯",
     ],
   },
 ];
+
+const EMOJI_KEYWORDS: Record<string, string> = {
+  "🔥": "api panas fire hot semangat mantap",
+  "😂": "ketawa ngakak laugh lol haha",
+  "🤣": "ketawa ngakak rofl laugh",
+  "😀": "senyum senang happy smile",
+  "😄": "senyum senang happy smile",
+  "😊": "senyum manis blush smile",
+  "😎": "keren cool sunglasses",
+  "🥳": "pesta party ulang tahun selamat",
+  "🤔": "mikir bingung think",
+  "😴": "tidur ngantuk sleep",
+  "😔": "sedih sad",
+  "👍": "jempol oke mantap setuju like ok",
+  "👎": "dislike tidak setuju",
+  "👏": "tepuk tangan apresiasi clap bravo",
+  "🙏": "terima kasih makasih maaf mohon thanks pray",
+  "💪": "semangat kuat otot strong",
+  "🤝": "salaman deal sepakat",
+  "👋": "halo dadah sapa wave hi",
+  "❤️": "love hati cinta suka heart",
+  "✨": "kilau cantik sparkle",
+  "🎉": "pesta selamat party celebrate",
+  "🚀": "roket cepat gas rocket launch",
+  "💡": "ide lampu pintar idea",
+  "⚡": "listrik cepat petir zap",
+  "☕": "kopi ngopi coffee cafe",
+  "👀": "mata lihat intip eyes",
+  "💯": "seratus sempurna mantap 100",
+  "🙌": "hore semangat yeay",
+  "💻": "laptop kerja coding dev",
+  "📱": "hp ponsel phone",
+  "📌": "pin penting catatan",
+  "📝": "tulis catatan logbook laporan",
+  "📅": "kalender tanggal jadwal",
+  "⏰": "jam waktu deadline alarm",
+  "🎯": "target fokus tepat",
+  "🍕": "pizza makan lapar",
+  "🍔": "burger makan lapar",
+  "🏆": "piala juara menang",
+};
+
+const ALL_EMOJIS = Array.from(new Set(EMOJI_CATEGORIES.flatMap((c) => c.emojis)));
 
 export const QUICK_EMOJIS = ["😀", "😂", "🔥", "👍", "🎉", "🚀", "❤️", "👏", "💡", "⚡", "👀", "✨"];
 
@@ -47,106 +94,133 @@ export default function EmojiPicker({ onSelect, open, onClose }: Props) {
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!open) return;
+
     const handleOutsideClick = (e: MouseEvent | TouchEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         onClose();
       }
     };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
 
-    if (open) {
-      document.addEventListener("mousedown", handleOutsideClick);
-      document.addEventListener("touchstart", handleOutsideClick);
-    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("touchstart", handleOutsideClick);
+    document.addEventListener("keydown", handleEsc);
     return () => {
       document.removeEventListener("mousedown", handleOutsideClick);
       document.removeEventListener("touchstart", handleOutsideClick);
+      document.removeEventListener("keydown", handleEsc);
     };
   }, [open, onClose]);
 
-  const allEmojis = EMOJI_CATEGORIES.flatMap((c) => c.emojis);
-  const filteredEmojis = search.trim()
-    ? allEmojis.filter((emoji) => emoji.includes(search.trim()))
-    : EMOJI_CATEGORIES[activeTab].emojis;
+  const filteredEmojis = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return EMOJI_CATEGORIES[activeTab].emojis;
+    return ALL_EMOJIS.filter((emoji) => {
+      if (emoji.includes(q)) return true;
+      return (EMOJI_KEYWORDS[emoji] || "").includes(q);
+    });
+  }, [search, activeTab]);
+
+  if (!open) return null;
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          ref={popoverRef}
-          initial={{ opacity: 0, y: 10, scale: 0.95 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 10, scale: 0.95 }}
-          transition={{ duration: 0.15 }}
-          className="absolute bottom-full mb-2.5 left-2 right-2 sm:left-4 sm:right-auto sm:w-80 max-w-[calc(100vw-2rem)] z-50 bg-paper border border-brand-primary/25 shadow-2xl p-3"
+    <div
+      ref={popoverRef}
+      style={{ animation: "emoji-pop-in 0.16s ease-out both" }}
+      className="absolute bottom-full mb-2.5 left-2 right-2 sm:left-3 sm:right-auto sm:w-80 max-w-[calc(100vw-2rem)] z-50 bg-paper border border-ink/12 rounded-xl shadow-[var(--popover-shadow)] p-3.5"
+    >
+      <style>{`
+        @keyframes emoji-pop-in {
+          from { opacity: 0; transform: translateY(8px) scale(0.96); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+      `}</style>
+
+      <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-ink/10">
+        <div className="flex items-center gap-2">
+          <span className="w-7 h-7 rounded-xl bg-brand-primary/12 text-brand-primary flex items-center justify-center">
+            <Smile size={14} />
+          </span>
+          <span className="text-xs font-semibold text-ink">Pilih emoji</span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-7 h-7 rounded-full flex items-center justify-center text-ink/50 hover:text-ink hover:bg-ink/[0.06] transition-colors"
+          aria-label="Tutup"
         >
-          {/* Header */}
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-brand-primary/20">
-            <div className="flex items-center gap-1.5">
-              <Smile size={14} className="text-brand-primary" />
-              <span className="mono text-[10px] uppercase tracking-[0.15em] text-brand-primary font-semibold">
-                Pilih Emot
-              </span>
-            </div>
+          <X size={14} />
+        </button>
+      </div>
+
+      <div className="relative mb-2.5">
+        <Search
+          size={13}
+          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/40"
+        />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Cari emoji (mis. api, kopi, ketawa)..."
+          className="w-full pl-8 pr-8 py-2 text-xs rounded-2xl bg-ink/[0.04] border border-ink/12 text-ink focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 placeholder:text-ink/35 transition-all"
+        />
+        {search && (
+          <button
+            type="button"
+            onClick={() => setSearch("")}
+            aria-label="Hapus pencarian"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-ink/50 hover:text-ink hover:bg-ink/[0.08]"
+          >
+            <X size={11} />
+          </button>
+        )}
+      </div>
+
+      {!search && (
+        <div className="flex mb-2 gap-1 overflow-x-auto pb-1 [scrollbar-width:none]">
+          {EMOJI_CATEGORIES.map((cat, idx) => (
             <button
+              key={cat.name}
               type="button"
-              onClick={onClose}
-              className="p-1 text-ink/40 hover:text-ink transition-colors rounded"
-              aria-label="Tutup"
+              onClick={() => setActiveTab(idx)}
+              aria-pressed={activeTab === idx}
+              className={`rounded-full text-[11px] font-medium px-3 py-1 transition-colors shrink-0 ${
+                activeTab === idx
+                  ? "bg-brand-primary text-white shadow-sm"
+                  : "text-ink-muted hover:text-ink hover:bg-ink/[0.06]"
+              }`}
             >
-              <X size={14} />
+              {cat.name}
             </button>
-          </div>
-
-          {/* Search */}
-          <div className="relative mb-2">
-            <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink/40" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari emot..."
-              className="w-full pl-7 pr-3 py-1.5 text-xs bg-white/70 border border-brand-primary/20 focus:border-brand-primary focus:outline-none placeholder:text-ink/40"
-            />
-          </div>
-
-          {/* Category Tabs */}
-          {!search && (
-            <div className="flex border-b border-ink/10 mb-2 gap-1 overflow-x-auto pb-1 scrollbar-none">
-              {EMOJI_CATEGORIES.map((cat, idx) => (
-                <button
-                  key={cat.name}
-                  type="button"
-                  onClick={() => setActiveTab(idx)}
-                  className={`mono text-[9px] uppercase tracking-[0.1em] px-2 py-1 transition-colors shrink-0 ${
-                    activeTab === idx
-                      ? "bg-brand-primary text-white"
-                      : "text-ink/60 hover:text-ink hover:bg-ink/[0.04]"
-                  }`}
-                >
-                  {cat.name}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Emoji Grid */}
-          <div className="grid grid-cols-7 gap-1 max-h-48 overflow-y-auto p-1">
-            {filteredEmojis.map((emoji, idx) => (
-              <button
-                key={`${emoji}-${idx}`}
-                type="button"
-                onClick={() => {
-                  onSelect(emoji);
-                  onClose();
-                }}
-                className="w-8 h-8 sm:w-8 sm:h-8 flex items-center justify-center text-lg hover:bg-brand-primary/10 active:scale-125 hover:scale-125 transition-transform rounded"
-              >
-                {emoji}
-              </button>
-            ))}
-          </div>
-        </motion.div>
+          ))}
+        </div>
       )}
-    </AnimatePresence>
+
+      {filteredEmojis.length > 0 ? (
+        <div className="grid grid-cols-7 gap-1 max-h-48 overflow-y-auto p-0.5">
+          {filteredEmojis.map((emoji, idx) => (
+            <button
+              key={`${emoji}-${idx}`}
+              type="button"
+              onClick={() => {
+                onSelect(emoji);
+                onClose();
+              }}
+              className="w-9 h-9 flex items-center justify-center text-lg hover:bg-brand-primary/12 active:scale-125 hover:scale-125 transition-transform rounded-xl"
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="py-8 text-center text-xs text-ink-muted">
+          Tidak ada emoji yang cocok dengan &quot;{search}&quot;.
+        </p>
+      )}
+    </div>
   );
 }

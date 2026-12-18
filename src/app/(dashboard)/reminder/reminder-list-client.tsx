@@ -1,9 +1,21 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { Send, CheckCircle2, Clock, Copy, Users, ArrowLeft, Bell, AlertCircle, Shield, ShieldCheck } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Info,
+  Send,
+  Shield,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 
 type Intern = {
   id: string;
@@ -17,7 +29,6 @@ type Intern = {
 
 type Filter = "pending" | "all" | "submitted";
 
-// ============ Normalize phone ============
 function normalizePhone(phone: string | null): string | null {
   if (!phone) return null;
   const digits = phone.replace(/\D/g, "");
@@ -46,10 +57,31 @@ Terima kasih.
 — Admin / HR Team`;
 }
 
-export default function ReminderListClient({ interns, today, todayFormatted }: { interns: Intern[]; today: string; todayFormatted: string }) {
-  const [filter, setFilter] = useState<Filter>("pending");
+export default function ReminderListClient({
+  interns,
+  today,
+  todayFormatted,
+}: {
+  interns: Intern[];
+  today: string;
+  todayFormatted: string;
+}) {
+  void today;
 
-  const submittedCount = interns.filter((i) => i.has_submitted).length;
+  const [filter, setFilter] = useState<Filter>("pending");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const submittedCount = useMemo(
+    () => interns.filter((i) => i.has_submitted).length,
+    [interns]
+  );
   const pendingCount = interns.length - submittedCount;
 
   const filteredInterns = useMemo(() => {
@@ -62,6 +94,9 @@ export default function ReminderListClient({ interns, today, todayFormatted }: {
     const msg = generateMessage(intern.nama, todayFormatted);
     try {
       await navigator.clipboard.writeText(msg);
+      setCopiedId(intern.id);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopiedId(null), 2000);
       toast.success("Pesan disalin ke clipboard");
     } catch {
       toast.error("Gagal salin pesan");
@@ -76,161 +111,228 @@ export default function ReminderListClient({ interns, today, todayFormatted }: {
   };
 
   return (
-    <div className="max-w-5xl space-y-6 md:space-y-8">
-      {/* HEADER */}
-      <div className="flex items-center justify-between gap-4 pb-5 md:pb-6 border-b border-brand-primary/25 flex-wrap">
-        <div className="flex items-center gap-3 md:gap-4 min-w-0">
-          <Link href="/dashboard" className="p-2 hover:bg-ink/[0.05] transition-colors shrink-0">
-            <ArrowLeft size={18} />
+    <div className="space-y-3.5">
+      {/* COMPACT HEADER */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            href="/dashboard"
+            aria-label="Kembali ke dashboard"
+            className="w-9 h-9 rounded-full liquid-pill flex items-center justify-center text-ink/75 hover:text-brand-primary transition-colors shrink-0"
+          >
+            <ArrowLeft size={16} />
           </Link>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 md:gap-3 mb-1.5 flex-wrap">
-              <span className="mono text-[11px] uppercase tracking-[0.15em] text-brand-primary font-medium">Admin</span>
-              <div className="h-px w-6 md:w-8 bg-brand-primary/30" />
-              <span className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">{pendingCount} belum isi</span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink leading-tight">
+                Reminder Center
+              </h1>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-orange-500/12 text-orange-700 dark:text-orange-300 text-[11px] font-medium tabular-nums">
+                {pendingCount} belum isi
+              </span>
             </div>
-            <h1 className="text-2xl md:text-3xl font-light tracking-tight flex items-center gap-2">
-              <Bell size={20} className="text-brand-primary" />
-              Reminder <span className="font-serif italic text-brand-primary">Center</span>
-            </h1>
-            <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/50 mt-1.5">{todayFormatted}</p>
+            <p className="text-xs text-ink-muted mt-0.5">{todayFormatted}</p>
           </div>
         </div>
+
+        <p className="text-xs font-medium text-ink-muted pl-12 sm:pl-0 tabular-nums shrink-0">
+          Menampilkan <span className="text-ink font-semibold">{filteredInterns.length}</span> peserta
+        </p>
       </div>
 
-      {/* STATS */}
-      <div className="grid grid-cols-3 gap-3">
-        <div className="border border-brand-primary/25 bg-white/40 p-3 md:p-4">
-          <div className="flex items-center gap-2 mb-1">
-            <Users size={12} className="text-brand-primary" />
-            <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">Total</p>
+      {/* CLICKABLE KPI FILTER CARDS */}
+      <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+        <button
+          type="button"
+          onClick={() => setFilter("pending")}
+          aria-pressed={filter === "pending"}
+          className={`liquid-card p-3.5 sm:px-4 sm:py-3.5 flex items-center justify-between gap-2 text-left transition-all cursor-pointer ${
+            filter === "pending"
+              ? "ring-2 ring-orange-500/50"
+              : " opacity-85 hover:opacity-100"
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-medium text-ink-muted truncate">Belum isi</p>
+            <p className="text-2xl sm:text-3xl font-semibold text-orange-700 dark:text-orange-300 tabular-nums leading-none mt-1">
+              {pendingCount}
+            </p>
           </div>
-          <p className="text-2xl font-light text-brand-primary">{interns.length}</p>
-        </div>
+          <span className="hidden sm:flex w-9 h-9 rounded-xl bg-orange-500/12 text-orange-700 dark:text-orange-300 items-center justify-center shrink-0">
+            <Clock size={16} />
+          </span>
+        </button>
 
-        <div className="border border-orange-200 bg-orange-50/50 p-3 md:p-4">
-          <div className="flex items-center gap-2 mb-1">
-            <Clock size={12} className="text-orange-600" />
-            <p className="mono text-[10px] uppercase tracking-[0.15em] text-orange-800/70">Belum Isi</p>
+        <button
+          type="button"
+          onClick={() => setFilter("submitted")}
+          aria-pressed={filter === "submitted"}
+          className={`liquid-card p-3.5 sm:px-4 sm:py-3.5 flex items-center justify-between gap-2 text-left transition-all cursor-pointer ${
+            filter === "submitted"
+              ? "ring-2 ring-green-500/50"
+              : " opacity-85 hover:opacity-100"
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-medium text-ink-muted truncate">Sudah isi</p>
+            <p className="text-2xl sm:text-3xl font-semibold text-green-700 dark:text-green-300 tabular-nums leading-none mt-1">
+              {submittedCount}
+            </p>
           </div>
-          <p className="text-2xl font-light text-orange-800">{pendingCount}</p>
-        </div>
+          <span className="hidden sm:flex w-9 h-9 rounded-xl bg-green-500/12 text-green-700 dark:text-green-300 items-center justify-center shrink-0">
+            <CheckCircle2 size={16} />
+          </span>
+        </button>
 
-        <div className="border border-green-200 bg-green-50/50 p-3 md:p-4">
-          <div className="flex items-center gap-2 mb-1">
-            <CheckCircle2 size={12} className="text-green-700" />
-            <p className="mono text-[10px] uppercase tracking-[0.15em] text-green-800/70">Sudah Isi</p>
+        <button
+          type="button"
+          onClick={() => setFilter("all")}
+          aria-pressed={filter === "all"}
+          className={`liquid-card p-3.5 sm:px-4 sm:py-3.5 flex items-center justify-between gap-2 text-left transition-all cursor-pointer ${
+            filter === "all"
+              ? "ring-2 ring-brand-primary/50"
+              : " opacity-85 hover:opacity-100"
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-medium text-ink-muted truncate">Semua</p>
+            <p className="text-2xl sm:text-3xl font-semibold text-ink tabular-nums leading-none mt-1">
+              {interns.length}
+            </p>
           </div>
-          <p className="text-2xl font-light text-green-800">{submittedCount}</p>
-        </div>
+          <span className="hidden sm:flex w-9 h-9 rounded-xl bg-brand-primary/10 text-brand-primary items-center justify-center shrink-0">
+            <Users size={16} />
+          </span>
+        </button>
       </div>
 
-      {/* FILTER */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">Filter:</span>
-        {[
-          { value: "pending", label: `Belum (${pendingCount})` },
-          { value: "submitted", label: `Sudah (${submittedCount})` },
-          { value: "all", label: `Semua (${interns.length})` },
-        ].map((f) => (
-          <button
-            key={f.value}
-            type="button"
-            onClick={() => setFilter(f.value as Filter)}
-            className={`mono text-[10px] uppercase tracking-[0.15em] px-3 py-1.5 border transition-colors ${
-              filter === f.value ? "bg-brand-primary text-white border-brand-primary" : "border-brand-primary/30 text-ink/60 hover:bg-ink/[0.03]"
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
-
-      {/* LIST */}
+      {/* 2-COLUMN DESKTOP GRID */}
       {filteredInterns.length === 0 ? (
-        <div className="border border-dashed border-brand-primary/30 p-12 text-center">
-          <CheckCircle2 size={32} className="mx-auto text-green-600 mb-3" />
-          <p className="mono text-[11px] uppercase tracking-[0.15em] text-green-700 mb-2 font-medium">{filter === "pending" ? "Semua sudah isi logbook! 🎉" : filter === "submitted" ? "Belum ada yang isi" : "Belum ada data"}</p>
-          <p className="text-xs text-ink-muted">{filter === "pending" ? "Nggak ada yang perlu di-reminder hari ini" : "Coba filter lain"}</p>
+        <div className="liquid-card p-10 text-center space-y-3">
+          <div className="w-11 h-11 rounded-2xl bg-green-500/12 text-green-700 dark:text-green-300 flex items-center justify-center mx-auto">
+            <CheckCircle2 size={20} />
+          </div>
+          <div>
+            <p className="text-sm sm:text-base font-semibold text-ink">
+              {filter === "pending"
+                ? "Semua sudah mengisi logbook hari ini"
+                : filter === "submitted"
+                  ? "Belum ada yang mengisi hari ini"
+                  : "Belum ada data peserta"}
+            </p>
+            <p className="text-xs text-ink-muted mt-1">
+              {filter === "pending"
+                ? "Tidak ada peserta yang perlu dikirim reminder."
+                : "Coba klik kartu status lainnya."}
+            </p>
+          </div>
         </div>
       ) : (
-        <div className="space-y-2">
-          {filteredInterns.map((intern, idx) => {
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 sm:gap-3">
+          {filteredInterns.map((intern) => {
             const waLink = buildWaLink(intern);
-            const hasPhone = !!normalizePhone(intern.no_wa);
+            const hasPhone = Boolean(normalizePhone(intern.no_wa));
             const isSubmitted = intern.has_submitted;
             const isStaff = intern.role === "admin" || intern.role === "super_admin";
+            const isCopied = copiedId === intern.id;
+            const initial = intern.nama?.charAt(0)?.toUpperCase() || "U";
 
             return (
-              <div key={intern.id} className={`border bg-white/40 ${isSubmitted ? "border-green-200 bg-green-50/30" : "border-brand-primary/25"}`}>
-                <div className="p-4 flex flex-col md:flex-row md:items-center gap-3 md:gap-4">
-                  {/* LEFT — Info */}
-                  <div className="flex items-start gap-3 flex-1 min-w-0">
-                    <span className="mono text-[10px] text-ink/40 mt-1 shrink-0">{String(idx + 1).padStart(2, "0")}</span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-sm font-medium truncate">{intern.nama}</p>
-                        <span className="mono text-[9px] uppercase tracking-[0.1em] px-1.5 py-0.5 border border-ink/20 text-ink/60">Batch {intern.batch}</span>
-                        {isStaff && (
-                          <span className="mono text-[9px] uppercase tracking-[0.1em] px-1.5 py-0.5 bg-brand-accent/15 text-brand-primary flex items-center gap-1 border border-brand-accent/30">
-                            {intern.role === "super_admin" ? <ShieldCheck size={9} /> : <Shield size={9} />}
-                            {intern.role.replace("_", " ")}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 mt-1 flex-wrap">
-                        <span className="mono text-[10px] uppercase tracking-[0.1em] text-ink/50">{intern.departemen}</span>
-                        <span className="mono text-[10px] text-ink/30">·</span>
-                        {hasPhone ? (
-                          <span className="mono text-[10px] text-green-700">{intern.no_wa}</span>
-                        ) : (
-                          <span className="mono text-[10px] text-red-500 flex items-center gap-1">
-                            <AlertCircle size={9} />
-                            No. WA belum diisi
-                          </span>
-                        )}
-                      </div>
-                      {isSubmitted && (
-                        <p className="mono text-[10px] text-green-700 mt-1 flex items-center gap-1">
-                          <CheckCircle2 size={10} />
-                          Sudah isi logbook hari ini
-                        </p>
+              <div
+                key={intern.id}
+                className="liquid-card p-3 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <span
+                    className={`w-9 h-9 rounded-full text-xs font-semibold flex items-center justify-center shrink-0 ${
+                      isSubmitted
+                        ? "bg-green-500/12 text-green-700 dark:text-green-300"
+                        : "bg-orange-500/12 text-orange-700 dark:text-orange-300"
+                    }`}
+                  >
+                    {initial}
+                  </span>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="text-sm font-semibold text-ink truncate">{intern.nama}</p>
+                      <span className="px-1.5 py-0.5 rounded-full bg-ink/[0.05] text-ink/70 text-[10px] font-medium tabular-nums shrink-0">
+                        B{intern.batch}
+                      </span>
+                      {isStaff && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[10px] font-medium capitalize shrink-0">
+                          {intern.role === "super_admin" ? (
+                            <ShieldCheck size={10} />
+                          ) : (
+                            <Shield size={10} />
+                          )}
+                          {intern.role.replace(/_/g, " ")}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-ink-muted mt-0.5">
+                      <span className="truncate">{intern.departemen}</span>
+                      <span className="opacity-40">·</span>
+                      {hasPhone ? (
+                        <span className="text-green-700 dark:text-green-300 font-medium tabular-nums">
+                          {intern.no_wa}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-medium">
+                          <AlertCircle size={10} />
+                          No. WA kosong
+                        </span>
                       )}
                     </div>
                   </div>
+                </div>
 
-                  {/* RIGHT — Actions */}
-                  <div className="flex items-center gap-2 shrink-0 flex-wrap md:justify-end">
-                    {!isSubmitted ? (
-                      <>
-                        {hasPhone && waLink ? (
-                          <a href={waLink} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 bg-green-600 text-white hover:bg-green-700 transition-colors px-3 py-2 mono text-[10px] uppercase tracking-[0.15em]">
-                            <Send size={11} />
-                            Kirim WA
-                          </a>
-                        ) : (
-                          <span className="flex items-center gap-1.5 px-3 py-2 mono text-[10px] uppercase tracking-[0.15em] text-red-500 border border-red-200 bg-red-50/50">
-                            <AlertCircle size={11} />
-                            No WA kosong
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(intern)}
-                          className="flex items-center gap-1.5 border border-brand-primary/30 hover:bg-ink/[0.03] transition-colors px-3 py-2 mono text-[10px] uppercase tracking-[0.15em]"
-                          title="Salin pesan (kirim manual)"
+                <div className="flex items-center gap-1.5 shrink-0 pl-12 sm:pl-0">
+                  {!isSubmitted ? (
+                    <>
+                      {hasPhone && waLink ? (
+                        <a
+                          href={waLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-green-600 text-white hover:bg-green-700 transition-colors shadow-sm whitespace-nowrap"
                         >
-                          <Copy size={11} />
-                          Copy
-                        </button>
-                      </>
-                    ) : (
-                      <span className="flex items-center gap-1.5 text-green-700 px-3 py-2 mono text-[10px] uppercase tracking-[0.15em]">
-                        <CheckCircle2 size={11} />
-                        Sudah
-                      </span>
-                    )}
-                  </div>
+                          <Send size={11} />
+                          <span>WA</span>
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium text-red-600 dark:text-red-400 bg-red-500/12 whitespace-nowrap">
+                          <AlertCircle size={11} />
+                          <span>Kosong</span>
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(intern)}
+                        title="Salin pesan untuk kirim manual"
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium text-ink/80 bg-ink/[0.05] hover:bg-ink/[0.09] border border-ink/10 transition-colors whitespace-nowrap"
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check size={11} className="text-green-600" />
+                            <span>Disalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={11} />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+                    </>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-medium bg-green-500/12 text-green-700 dark:text-green-300 whitespace-nowrap">
+                      <CheckCircle2 size={12} />
+                      <span>Selesai</span>
+                    </span>
+                  )}
                 </div>
               </div>
             );
@@ -238,20 +340,20 @@ export default function ReminderListClient({ interns, today, todayFormatted }: {
         </div>
       )}
 
-      {/* INFO BOTTOM */}
-      <div className="border border-blue-200 bg-blue-50/50 p-4 text-xs text-blue-900/80 leading-relaxed">
-        <p className="mono text-[10px] uppercase tracking-[0.15em] text-blue-700 mb-1 font-medium">💡 Cara Pakai</p>
-        <ul className="space-y-1 list-disc list-inside">
-          <li>
-            Klik <strong>Kirim WA</strong> → WhatsApp kebuka dengan pesan terisi otomatis, tinggal pencet Send
-          </li>
-          <li>
-            Klik <strong>Copy</strong> → pesan disalin ke clipboard, tempel manual kalau WA nggak kebuka
-          </li>
-          <li>
-            Kalau <strong>No. WA kosong</strong> → isi dulu via Supabase Table Editor (kolom `no_wa`)
-          </li>
-        </ul>
+      {/* SLIM INFO STRIP */}
+      <div className="liquid-card px-3.5 py-2.5 flex items-start sm:items-center gap-2.5 relative overflow-hidden">
+        <div
+          className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-brand-primary"
+          aria-hidden="true"
+        />
+        <Info size={15} className="text-brand-primary shrink-0 mt-0.5 sm:mt-0" />
+        <p className="text-[11px] sm:text-xs text-ink-muted leading-relaxed">
+          Klik <span className="font-medium text-ink">WA</span> untuk membuka WhatsApp dengan pesan
+          siap kirim, atau <span className="font-medium text-ink">Copy</span> untuk tempel manual.
+          Jika nomor kosong, isi kolom{" "}
+          <code className="px-1 py-0.5 rounded bg-ink/[0.06] text-ink text-[10px]">no_wa</code> di
+          Supabase Table Editor.
+        </p>
       </div>
     </div>
   );

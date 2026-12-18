@@ -1,8 +1,72 @@
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
-import { format, subDays } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import {
+  ArrowRight,
+  Building2,
+  CalendarDays,
+  CalendarRange,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  FileText,
+  MessagesSquare,
+  PenLine,
+  Plus,
+  Trash2,
+  Users,
+} from "lucide-react";
 import HrDashboard from "./hr-dashboard";
+
+const keyFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" });
+const longDateFmt = new Intl.DateTimeFormat("id-ID", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+const fullDateFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+const weekdayFmt = new Intl.DateTimeFormat("id-ID", {
+  weekday: "long",
+  timeZone: "Asia/Jakarta",
+});
+const shortDateFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  timeZone: "Asia/Jakarta",
+});
+const dayNumFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit",
+  timeZone: "Asia/Jakarta",
+});
+const monthShortFmt = new Intl.DateTimeFormat("id-ID", {
+  month: "short",
+  timeZone: "Asia/Jakarta",
+});
+const monthLongFmt = new Intl.DateTimeFormat("id-ID", {
+  month: "long",
+  timeZone: "Asia/Jakarta",
+});
+
+function parseDateSafe(dateStr: string): Date {
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr);
+}
+
+function getAttendanceMeta(attendance?: string | null) {
+  if (attendance === "Excused") {
+    return { label: "Izin", dot: "bg-orange-500", pill: "bg-orange-50 text-orange-700" };
+  }
+  if (attendance === "Sick") {
+    return { label: "Sakit", dot: "bg-red-500", pill: "bg-red-50 text-red-600" };
+  }
+  return { label: "Hadir", dot: "bg-green-500", pill: "bg-green-50 text-green-700" };
+}
 
 export default async function DashboardPage() {
   const supabase = await createClient();
@@ -11,17 +75,38 @@ export default async function DashboardPage() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const { data: myProfile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
+  const now = new Date();
+  const today = keyFmt.format(now);
+  const monthStart = `${today.slice(0, 7)}-01`;
 
-  // ============ HR APPROVER → ANALYTICS ============
+  // Ambil profil user dulu supaya tahu role
+  const { data: myProfile } = (await supabase
+    .from("profiles")
+    .select("role, nama, departemen:departemen_id (nama)")
+    .eq("id", user.id)
+    .single()) as {
+    data: {
+      role?: string;
+      nama?: string;
+      departemen?: { nama?: string } | Array<{ nama?: string }> | null;
+    } | null;
+  };
+
+  // ============ HR APPROVER -> ANALYTICS ============
   if (myProfile?.role === "hr_approver") {
-    const { data: reportsRaw } = await supabase.from("reports").select("id, tanggal, user_id, attendance, report_reviews(id)").is("deleted_at", null);
+    const [{ data: reportsRaw }, { data: profiles }, { data: departemenList }] = await Promise.all([
+      supabase
+        .from("reports")
+        .select("id, tanggal, user_id, attendance, report_reviews(id)")
+        .is("deleted_at", null),
+      supabase.from("profiles").select("id, nama, role, departemen_id, batch"),
+      supabase.from("departemen").select("id, nama"),
+    ]);
 
-    const { data: profiles } = await supabase.from("profiles").select("id, nama, role, departemen_id, batch");
-
-    const { data: departemenList } = await supabase.from("departemen").select("id, nama");
-
-    const profileMap = new Map<string, any>();
+    const profileMap = new Map<
+      string,
+      { id: string; nama: string; role: string; departemen_id: string | null; batch: number | null }
+    >();
     profiles?.forEach((p) => profileMap.set(p.id, p));
 
     const departemenMap = new Map<string, string>();
@@ -31,10 +116,10 @@ export default async function DashboardPage() {
       const prof = profileMap.get(r.user_id);
       const review = Array.isArray(r.report_reviews) ? r.report_reviews[0] : r.report_reviews;
       return {
-        id: r.id,
-        tanggal: r.tanggal,
-        user_id: r.user_id,
-        attendance: r.attendance || "Present",
+        id: r.id as string,
+        tanggal: r.tanggal as string,
+        user_id: r.user_id as string,
+        attendance: (r.attendance || "Present") as string,
         user_nama: prof?.nama || "—",
         departemen: prof?.departemen_id ? departemenMap.get(prof.departemen_id) || "—" : "—",
         batch: prof?.batch || 1,
@@ -42,38 +127,24 @@ export default async function DashboardPage() {
       };
     });
 
-    // Stats
-    const totalLogbooks = reports.length;
-    const totalInterns = profiles?.filter((p) => p.role === "user").length || 0;
-    const totalReviewed = reports.filter((r) => r.is_reviewed).length;
-    const totalPending = totalLogbooks - totalReviewed;
+    // Satu pass O(N) buat hitung semua statistik
+    let totalReviewed = 0;
+    const attendanceStats = { present: 0, excused: 0, sick: 0 };
+    const dayCountMap = new Map<string, number>();
+    const countPerUser = new Map<
+      string,
+      { nama: string; departemen: string; batch: number; count: number }
+    >();
+    const countPerDept = new Map<string, number>();
 
-    // Chart — 30 hari terakhir
-    const thirtyDayChart: Array<{
-      tanggal: string;
-      label: string;
-      count: number;
-    }> = [];
-    for (let i = 29; i >= 0; i--) {
-      const d = subDays(new Date(), i);
-      const key = format(d, "yyyy-MM-dd");
-      thirtyDayChart.push({
-        tanggal: key,
-        label: format(d, "d MMM", { locale: localeId }),
-        count: reports.filter((r) => r.tanggal === key).length,
-      });
-    }
+    for (const r of reports) {
+      if (r.is_reviewed) totalReviewed++;
+      if (r.attendance === "Excused") attendanceStats.excused++;
+      else if (r.attendance === "Sick") attendanceStats.sick++;
+      else attendanceStats.present++;
 
-    // Attendance
-    const attendanceStats = {
-      present: reports.filter((r) => r.attendance === "Present").length,
-      excused: reports.filter((r) => r.attendance === "Excused").length,
-      sick: reports.filter((r) => r.attendance === "Sick").length,
-    };
+      dayCountMap.set(r.tanggal, (dayCountMap.get(r.tanggal) || 0) + 1);
 
-    // Count per user
-    const countPerUser = new Map<string, { nama: string; departemen: string; batch: number; count: number }>();
-    reports.forEach((r) => {
       const existing = countPerUser.get(r.user_id);
       if (existing) {
         existing.count++;
@@ -85,9 +156,29 @@ export default async function DashboardPage() {
           count: 1,
         });
       }
+
+      if (r.departemen !== "—") {
+        countPerDept.set(r.departemen, (countPerDept.get(r.departemen) || 0) + 1);
+      }
+    }
+
+    const totalLogbooks = reports.length;
+    const totalInterns = profiles?.filter((p) => p.role === "user").length || 0;
+    const totalPending = totalLogbooks - totalReviewed;
+
+    // Chart 30 hari terakhir (WIB-safe)
+    const [y, m, d] = today.split("-").map(Number);
+    const todayUtcNoon = Date.UTC(y, m - 1, d, 12, 0, 0);
+    const thirtyDayChart = Array.from({ length: 30 }, (_, idx) => {
+      const dt = new Date(todayUtcNoon - (29 - idx) * 86_400_000);
+      const key = keyFmt.format(dt);
+      return {
+        tanggal: key,
+        label: shortDateFmt.format(dt),
+        count: dayCountMap.get(key) || 0,
+      };
     });
 
-    // All interns — yang punya logbook + yang belum punya
     const allInternsFromReports = Array.from(countPerUser.entries()).map(([user_id, v]) => ({
       user_id,
       nama: v.nama,
@@ -106,21 +197,17 @@ export default async function DashboardPage() {
         logbook_count: 0,
       }));
 
-    const allInterns = [...allInternsFromReports, ...internsWithZero].sort((a, b) => b.logbook_count - a.logbook_count);
+    const allInterns = [...allInternsFromReports, ...internsWithZero].sort(
+      (a, b) => b.logbook_count - a.logbook_count
+    );
 
-    // Dept stats
-    const countPerDept = new Map<string, number>();
-    reports.forEach((r) => {
-      if (r.departemen !== "—") {
-        countPerDept.set(r.departemen, (countPerDept.get(r.departemen) || 0) + 1);
-      }
-    });
     const deptStats = Array.from(countPerDept.entries())
       .map(([nama, count]) => ({ nama, count }))
       .sort((a, b) => b.count - a.count);
 
-    // Recent 10
-    const recentReports = [...reports].sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1)).slice(0, 10);
+    const recentReports = [...reports]
+      .sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1))
+      .slice(0, 10);
 
     return (
       <HrDashboard
@@ -139,180 +226,358 @@ export default async function DashboardPage() {
     );
   }
 
-  // ============ USER / ADMIN → DASHBOARD BIASA ============
-  const today = format(new Date(), "yyyy-MM-dd");
+  // ============ USER / ADMIN -> BENTO 2-KOLOM RAPAT ============
+  const [
+    { data: todayReport },
+    { count: totalReports },
+    { count: monthReports },
+    { data: recent },
+  ] = await Promise.all([
+    supabase
+      .from("reports")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("tanggal", today)
+      .is("deleted_at", null)
+      .maybeSingle(),
+    supabase
+      .from("reports")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .is("deleted_at", null),
+    supabase
+      .from("reports")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .is("deleted_at", null)
+      .gte("tanggal", monthStart),
+    supabase
+      .from("reports")
+      .select("id, tanggal, attendance, report_activities(id)")
+      .eq("user_id", user.id)
+      .is("deleted_at", null)
+      .order("tanggal", { ascending: false })
+      .limit(6),
+  ]);
 
-  const { data: todayReport } = await supabase.from("reports").select("id").eq("user_id", user.id).eq("tanggal", today).is("deleted_at", null).maybeSingle();
-
-  const { count: totalReports } = await supabase.from("reports").select("*", { count: "exact", head: true }).eq("user_id", user.id).is("deleted_at", null);
-
-  const { data: recent } = await supabase.from("reports").select("id, tanggal, report_activities(id)").eq("user_id", user.id).is("deleted_at", null).order("tanggal", { ascending: false }).limit(5);
-
-  const { data: profile } = (await supabase.from("profiles").select("nama, departemen:departemen_id (nama)").eq("id", user.id).single()) as { data: any };
-
-  const tanggalHariIni = format(new Date(), "EEEE, d MMMM yyyy", {
-    locale: localeId,
-  });
-  const todayString = format(new Date(), "dd.MM.yyyy");
+  const deptObj = Array.isArray(myProfile?.departemen)
+    ? myProfile?.departemen[0]
+    : myProfile?.departemen;
+  const firstName = myProfile?.nama?.split(" ")[0] || "Kamu";
+  const tanggalHariIni = longDateFmt.format(now);
+  const currentMonthLabel = monthLongFmt.format(now);
+  const role = myProfile?.role || "user";
+  const isStaff = role === "admin" || role === "super_admin";
+  const canChat = ["user", "super_admin", "admin"].includes(role);
+  const totalCount = totalReports ?? 0;
+  const monthCount = monthReports ?? 0;
 
   return (
-    <div className="space-y-8 md:space-y-10">
-      {/* HEADER */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 md:pb-6 border-b border-brand-primary/25">
-        <div>
-          <div className="flex items-center gap-3 mb-3 flex-wrap">
-            <span className="mono text-[10px] uppercase tracking-[0.15em] text-brand-primary font-medium">Dashboard</span>
-            <div className="h-px w-8 bg-brand-primary/30" />
-            <span className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60">{todayString}</span>
-          </div>
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-light tracking-tight leading-[1.05]">
-            Hai, <span className="font-serif italic text-brand-primary">{profile?.nama?.split(" ")[0] || "Kamu"}</span>.
+    <div className="space-y-4">
+      {/* GREETING COMPACT */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink leading-tight">
+            Hai, {firstName}
           </h1>
-          <p className="text-xs sm:text-sm text-ink-muted mt-2 md:mt-3">{tanggalHariIni}</p>
+          <p className="text-xs sm:text-sm text-ink-muted mt-0.5">{tanggalHariIni}</p>
         </div>
 
-        <div className="md:text-right">
-          <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-1.5">Departemen</p>
-          <p className="font-serif italic text-base md:text-lg">{profile?.departemen?.nama || "Belum diatur"}</p>
+        <div className="inline-flex items-center gap-2 self-start sm:self-auto px-3 py-1.5 rounded-full bg-ink/[0.04] border border-ink/10 text-xs text-ink/75 max-w-full">
+          <Building2 size={13} className="text-brand-primary shrink-0" />
+          <span className="truncate font-medium">{deptObj?.nama || "Departemen belum diatur"}</span>
         </div>
       </div>
 
-      {/* STATUS */}
-      <div>
-        <div className="flex items-center gap-3 mb-4 md:mb-5">
-          <span className="mono text-[10px] uppercase tracking-[0.2em] text-ink/70 font-medium">01 — Status Hari Ini</span>
-          <div className="flex-1 h-px bg-brand-primary/30" />
-        </div>
+      {/* MAIN 12-COL BENTO: KIRI AKSI & METRIK, KANAN LOGBOOK TERAKHIR */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* LEFT COLUMN */}
+        <div className="lg:col-span-7 flex flex-col gap-3.5 min-w-0">
+          {/* Card 1: Status Hari Ini */}
+          <div className="liquid-card p-5 sm:p-6 relative overflow-hidden flex flex-col justify-between gap-4">
+            <div
+              className="pointer-events-none absolute -top-16 -right-12 w-48 h-48 rounded-full"
+              style={{
+                background: todayReport
+                  ? "radial-gradient(circle, rgba(34, 197, 94, 0.16) 0%, transparent 70%)"
+                  : "radial-gradient(circle, color-mix(in srgb, var(--color-brand-accent) 22%, transparent) 0%, transparent 70%)",
+              }}
+            />
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 md:gap-4">
-          {todayReport ? (
-            <div className="md:col-span-2 border border-brand-primary/25 bg-white/40 p-5 md:p-6 flex items-start gap-3 md:gap-4 relative">
-              <div className="absolute top-0 left-0 w-1 h-full bg-green-600" />
-              <CheckCircleIcon />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm md:text-base font-medium mb-1">Logbook sudah diisi</p>
-                <p className="text-xs md:text-sm text-ink-muted leading-relaxed">Terima kasih sudah mengisi aktivitas hari ini.</p>
-                <a href={`/report/${todayReport.id}`} className="inline-flex items-center gap-1.5 mono text-[10px] uppercase tracking-[0.2em] text-brand-primary mt-3 md:mt-4">
-                  Lihat detail →
-                </a>
+            <div className="relative flex items-start justify-between gap-4">
+              <div className="space-y-2 min-w-0">
+                {todayReport ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-green-50 text-green-700">
+                    <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
+                    Selesai hari ini
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-orange-50 text-orange-700">
+                    <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse" />
+                    Menunggu catatan
+                  </span>
+                )}
+
+                <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-ink leading-snug">
+                  {todayReport ? "Logbook hari ini sudah tercatat" : "Belum isi logbook hari ini"}
+                </h2>
+                <p className="text-xs sm:text-sm text-ink-muted leading-relaxed max-w-lg">
+                  {todayReport
+                    ? "Semua aktivitas harianmu sudah aman tersimpan dan siap dicetak."
+                    : "Catat ringkasan aktivitas hari ini selagi masih segar biar rekap mingguan tetap rapi."}
+                </p>
               </div>
+
+              <span
+                className={`w-11 h-11 rounded-2xl shrink-0 hidden sm:flex items-center justify-center ${
+                  todayReport
+                    ? "bg-green-50 text-green-700"
+                    : "bg-brand-primary/12 text-brand-primary"
+                }`}
+              >
+                {todayReport ? <CheckCircle2 size={22} /> : <PenLine size={20} />}
+              </span>
             </div>
-          ) : (
-            <div className="md:col-span-2 border border-brand-primary/25 bg-white/40 p-5 md:p-6 flex items-start gap-3 md:gap-4 relative">
-              <div className="absolute top-0 left-0 w-1 h-full bg-brand-accent" />
-              <CircleIcon />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm md:text-base font-medium mb-1">Belum isi logbook</p>
-                <p className="text-xs md:text-sm text-ink-muted leading-relaxed">Yuk catat aktivitas hari ini biar nggak lupa.</p>
-                <a href="/report/new" className="inline-flex items-center gap-1.5 mono text-[10px] uppercase tracking-[0.2em] text-brand-primary mt-3 md:mt-4">
-                  Isi sekarang →
-                </a>
+
+            <div className="relative flex flex-wrap items-center gap-2">
+              {todayReport ? (
+                <>
+                  <Link
+                    href={`/report/${todayReport.id}`}
+                    className="liquid-btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium"
+                  >
+                    <span>Lihat detail</span>
+                    <ArrowRight size={15} />
+                  </Link>
+                  <Link
+                    href={`/report/${todayReport.id}/edit`}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium text-ink/75 bg-ink/[0.04] hover:bg-ink/[0.06] border border-ink/10 transition-colors"
+                  >
+                    Edit catatan
+                  </Link>
+                </>
+              ) : (
+                <Link
+                  href="/report/new"
+                  className="liquid-btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium"
+                >
+                  <Plus size={16} strokeWidth={2.4} />
+                  <span>Isi logbook sekarang</span>
+                </Link>
+              )}
+            </div>
+          </div>
+
+          {/* Card 2: Compact Dual Metric Strip */}
+          <div className="grid grid-cols-2 gap-3.5">
+            <Link
+              href="/report"
+              className="liquid-card p-4 sm:p-5 flex items-center justify-between gap-3 group transition-transform min-w-0"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-ink-muted">Total entri</p>
+                <p className="text-3xl sm:text-4xl font-semibold tracking-tight text-ink tabular-nums leading-none mt-1.5">
+                  {totalCount}
+                </p>
+                <p className="text-[11px] text-ink-muted mt-1.5 truncate">semua logbook aktif</p>
               </div>
-            </div>
+              <span className="w-10 h-10 rounded-2xl bg-brand-primary/10 text-brand-primary flex items-center justify-center shrink-0">
+                <FileText size={18} />
+              </span>
+            </Link>
+
+            <Link
+              href="/report/calendar"
+              className="liquid-card p-4 sm:p-5 flex items-center justify-between gap-3 group transition-transform min-w-0"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-ink-muted">Bulan ini</p>
+                <p className="text-3xl sm:text-4xl font-semibold tracking-tight text-brand-primary tabular-nums leading-none mt-1.5">
+                  {monthCount}
+                </p>
+                <p className="text-[11px] text-ink-muted mt-1.5 truncate capitalize">
+                  {currentMonthLabel}
+                </p>
+              </div>
+              <span className="w-10 h-10 rounded-2xl bg-brand-accent/14 text-brand-primary dark:text-brand-accent flex items-center justify-center shrink-0">
+                <CalendarDays size={18} />
+              </span>
+            </Link>
+          </div>
+
+          {/* Card 3: Chat Intern (slim strip) */}
+          {canChat && (
+            <Link
+              href="/chat"
+              className="liquid-card p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 group transition-transform"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="relative w-10 h-10 rounded-2xl bg-brand-primary/12 text-brand-primary flex items-center justify-center shrink-0">
+                  <MessagesSquare size={19} />
+                  <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-green-500 ring-2 ring-paper" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-semibold text-ink">Ruang Chat Intern</p>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-green-50 text-green-700">
+                      Live
+                    </span>
+                  </div>
+                  <p className="text-xs text-ink-muted mt-0.5 truncate">
+                    Ngobrol santai, emoji &amp; <span className="text-brand-primary font-medium">@mention</span> rekan magang.
+                  </p>
+                </div>
+              </div>
+
+              <span className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium bg-ink/[0.05] group-hover:bg-brand-primary group-hover:text-white text-ink transition-colors shrink-0">
+                <span>Buka chat</span>
+                <ArrowRight size={13} className="group-hover:translate-x-0.5 transition-transform" />
+              </span>
+            </Link>
           )}
 
-          <div className="border border-brand-primary/25 bg-white/40 p-5 md:p-6">
-            <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-2 md:mb-3">Total Entri</p>
-            <p className="mono text-4xl md:text-5xl font-light tracking-tight text-brand-primary">{String(totalReports ?? 0).padStart(3, "0")}</p>
-            <div className="mt-2 md:mt-3 h-px bg-brand-primary/30" />
-            <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/40 mt-2 md:mt-3">logbook tercatat</p>
-          </div>
-        </div>
-      </div>
-
-      {/* RUANG CHAT INTERN BANNER */}
-      {["user", "super_admin", "admin"].includes(myProfile?.role) && (
-        <div className="border border-brand-primary/25 bg-white/40 p-4 sm:p-5 md:p-6 relative overflow-hidden group hover:border-brand-primary/40 transition-colors">
-          <div className="absolute top-0 left-0 w-1.5 h-full bg-brand-primary" />
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1.5 min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="mono text-[9px] sm:text-[10px] uppercase tracking-[0.2em] bg-brand-primary/10 text-brand-primary font-semibold px-2 py-0.5">
-                  Fitur Utama Intern
-                </span>
-                <span className="flex items-center gap-1 mono text-[9px] uppercase tracking-[0.1em] text-emerald-600 font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Live Chat
-                </span>
-              </div>
-              <h2 className="text-lg sm:text-xl md:text-2xl font-light tracking-tight text-ink">
-                Ruang Obrolan <span className="font-serif italic text-brand-primary">Anak Intern</span>
-              </h2>
-              <p className="text-xs sm:text-sm text-ink-muted leading-relaxed max-w-2xl">
-                Tempat diskusi santai, saling sapa, kirim emot, dan koordinasi dengan seluruh rekan magang. Ketik <span className="text-brand-primary font-medium">@</span> untuk mention teman intern kamu!
-              </p>
+          {/* Card 4: Pintasan Cepat */}
+          <div className={`liquid-card p-3.5 sm:p-4 flex flex-col justify-center gap-2 ${canChat ? "" : "flex-1"}`}>
+            <p className="text-[11px] font-medium text-ink-muted px-1">Pintasan cepat</p>
+            <div className="grid grid-cols-3 gap-2">
+              <Link
+                href="/report/calendar"
+                className="flex items-center justify-center sm:justify-start gap-2 px-3 py-2.5 rounded-2xl bg-ink/[0.04] hover:bg-ink/[0.06] transition-colors min-w-0"
+              >
+                <CalendarDays size={15} className="text-brand-primary shrink-0" />
+                <span className="text-xs font-medium text-ink truncate">Kalender</span>
+              </Link>
+              <Link
+                href="/recap"
+                className="flex items-center justify-center sm:justify-start gap-2 px-3 py-2.5 rounded-2xl bg-ink/[0.04] hover:bg-ink/[0.06] transition-colors min-w-0"
+              >
+                <CalendarRange size={15} className="text-brand-primary shrink-0" />
+                <span className="text-xs font-medium text-ink truncate">Rekap</span>
+              </Link>
+              {isStaff ? (
+                <Link
+                  href="/reports"
+                  className="flex items-center justify-center sm:justify-start gap-2 px-3 py-2.5 rounded-2xl bg-ink/[0.04] hover:bg-ink/[0.06] transition-colors min-w-0"
+                >
+                  <Users size={15} className="text-brand-primary shrink-0" />
+                  <span className="text-xs font-medium text-ink truncate">Tim</span>
+                </Link>
+              ) : (
+                <Link
+                  href="/trash"
+                  className="flex items-center justify-center sm:justify-start gap-2 px-3 py-2.5 rounded-2xl bg-ink/[0.04] hover:bg-ink/[0.06] transition-colors min-w-0"
+                >
+                  <Trash2 size={15} className="text-brand-primary shrink-0" />
+                  <span className="text-xs font-medium text-ink truncate">Sampah</span>
+                </Link>
+              )}
             </div>
-            <a
-              href="/chat"
-              className="inline-flex items-center justify-center gap-2 bg-brand-primary hover:bg-brand-hover text-white px-4 sm:px-5 py-2.5 sm:py-3 mono text-[10px] sm:text-[11px] uppercase tracking-[0.15em] shrink-0 transition-all w-full sm:w-auto text-center shadow-sm"
-            >
-              Buka Chat Intern →
-            </a>
           </div>
         </div>
-      )}
 
-      {/* RECENT */}
-      <div>
-        <div className="flex items-center gap-3 mb-4 md:mb-5">
-          <span className="mono text-[10px] uppercase tracking-[0.2em] text-ink/70 font-medium">02 — Logbook Terakhir</span>
-          <div className="flex-1 h-px bg-brand-primary/30" />
-          <a href="/report" className="mono text-[10px] uppercase tracking-[0.15em] text-brand-primary hover:underline shrink-0">
-            Lihat semua →
-          </a>
-        </div>
+        {/* RIGHT COLUMN: LOGBOOK TERAKHIR */}
+        <section className="lg:col-span-5 flex flex-col min-w-0">
+          <div className="liquid-card p-3.5 sm:p-4 flex-1 flex flex-col min-h-0">
+            <div className="flex items-center justify-between gap-2 px-1.5 pb-2.5 border-b border-ink/10 shrink-0">
+              <h2 className="text-sm sm:text-base font-semibold text-ink">Logbook terakhir</h2>
+              <Link
+                href="/report"
+                className="inline-flex items-center gap-1 text-xs font-medium text-brand-primary hover:underline shrink-0"
+              >
+                <span>Semua</span>
+                <ArrowRight size={13} />
+              </Link>
+            </div>
 
-        {recent?.length ? (
-          <div className="border border-brand-primary/25 bg-white/40 divide-y divide-ink/10">
-            {recent.map((r: any, idx: number) => (
-              <a key={r.id} href={`/report/${r.id}`} className="flex items-center justify-between p-4 hover:bg-brand-primary/[0.03] transition-colors group">
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <span className="mono text-[10px] text-ink/40 w-6 shrink-0">{String(idx + 1).padStart(2, "0")}</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-serif italic text-base leading-tight truncate">
-                      {format(new Date(r.tanggal), "d MMMM yyyy", {
-                        locale: localeId,
-                      })}
-                    </p>
-                    <p className="mono text-[9px] uppercase tracking-[0.15em] text-ink/60 mt-1">
-                      {format(new Date(r.tanggal), "EEEE", {
-                        locale: localeId,
-                      })}
-                      {" · "}
-                      {String(r.report_activities?.length || 0).padStart(2, "0")} entri
-                    </p>
-                  </div>
+            {recent?.length ? (
+              <>
+                <div className="flex-1 space-y-0.5 pt-2">
+                  {recent.map((r: any) => {
+                    const dt = parseDateSafe(r.tanggal);
+                    const activityCount = r.report_activities?.length || 0;
+                    const status = getAttendanceMeta(r.attendance);
+
+                    return (
+                      <Link
+                        key={r.id}
+                        href={`/report/${r.id}`}
+                        className="flex items-center justify-between gap-2.5 p-2 rounded-2xl hover:bg-ink/[0.04] transition-colors group"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="w-10 h-10 rounded-xl bg-brand-primary/10 text-brand-primary flex flex-col items-center justify-center shrink-0 leading-none">
+                            <span className="text-xs font-semibold tabular-nums">
+                              {dayNumFmt.format(dt)}
+                            </span>
+                            <span className="text-[10px] opacity-80 mt-0.5">
+                              {monthShortFmt.format(dt)}
+                            </span>
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[13px] font-medium text-ink truncate">
+                              {fullDateFmt.format(dt)}
+                            </p>
+                            <p className="text-[11px] text-ink-muted flex items-center gap-1.5 mt-0.5 truncate">
+                              <span>{weekdayFmt.format(dt)}</span>
+                              <span className="opacity-40">·</span>
+                              <span className="tabular-nums">{activityCount} aktivitas</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium ${status.pill}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${status.dot}`} />
+                            <span className="hidden sm:inline">{status.label}</span>
+                          </span>
+                          <ChevronRight
+                            size={14}
+                            className="text-ink/30 group-hover:text-brand-primary group-hover:translate-x-0.5 transition-all"
+                          />
+                        </div>
+                      </Link>
+                    );
+                  })}
                 </div>
-                <span className="text-ink/30 shrink-0 ml-2 group-hover:text-brand-primary transition-colors">→</span>
-              </a>
-            ))}
+
+                <div className="mt-auto pt-2.5 px-1.5 border-t border-ink/10 flex items-center justify-between text-[11px] text-ink-muted shrink-0">
+                  <span className="tabular-nums">
+                    {recent.length} dari {totalCount} entri
+                  </span>
+                  <Link
+                    href="/report"
+                    className="font-medium text-brand-primary hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>Kelola semua</span>
+                    <ArrowRight size={12} />
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-ink/[0.05] text-ink/40 flex items-center justify-center">
+                  <Clock size={20} />
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-ink">Belum ada logbook</p>
+                  <p className="text-xs text-ink-muted mt-1">
+                    Catat aktivitas harianmu untuk membuat logbook pertama.
+                  </p>
+                </div>
+                <Link
+                  href="/report/new"
+                  className="liquid-btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium"
+                >
+                  <Plus size={14} strokeWidth={2.4} />
+                  <span>Buat logbook</span>
+                </Link>
+              </div>
+            )}
           </div>
-        ) : (
-          <div className="border border-dashed border-brand-primary/30 p-8 md:p-12 text-center">
-            <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-4">Belum ada logbook</p>
-            <a href="/report/new" className="inline-flex items-center gap-2 bg-brand-primary text-white hover:bg-brand-hover transition-colors px-5 py-3 mono text-[10px] uppercase tracking-[0.15em]">
-              Buat logbook pertama →
-            </a>
-          </div>
-        )}
+        </section>
       </div>
     </div>
-  );
-}
-
-function CheckCircleIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="text-green-700 mt-0.5 shrink-0">
-      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-      <polyline points="22 4 12 14.01 9 11.01" />
-    </svg>
-  );
-}
-
-function CircleIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="text-brand-primary mt-0.5 shrink-0">
-      <circle cx="12" cy="12" r="10" />
-    </svg>
   );
 }

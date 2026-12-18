@@ -1,11 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2, Check } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { Check, Loader2, Palette } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
 
 const THEMES = [
@@ -13,83 +12,58 @@ const THEMES = [
     value: "classic",
     label: "Classic",
     color: "#1b4f8a",
-    accent: "#00aeef",
-    emoji: "📐",
-    desc: "Profesional & bersih",
-    pattern: "grid",
+    accent: "#0284c7",
+    desc: "Netral & formal",
   },
   {
     value: "forest",
     label: "Forest",
-    color: "#2d6a4f",
-    accent: "#52b788",
-    emoji: "🌿",
-    desc: "Natural & segar",
-    pattern: "diagonal",
+    color: "#1f6a4a",
+    accent: "#059669",
+    desc: "Hijau tenang",
   },
   {
     value: "midnight",
     label: "Midnight",
-    color: "#7c3aed",
+    color: "#6d28d9",
     accent: "#a78bfa",
-    emoji: "🌙",
-    desc: "Elegan & premium",
-    pattern: "dots",
+    desc: "Gelap ungu",
   },
   {
     value: "sunset",
     label: "Sunset",
     color: "#c2410c",
-    accent: "#fb923c",
-    emoji: "🌅",
-    desc: "Hangat & energik",
-    pattern: "radial",
+    accent: "#ea580c",
+    desc: "Hangat & tegas",
   },
   {
     value: "sakura",
     label: "Sakura",
-    color: "#db2777",
-    accent: "#f472b6",
-    emoji: "🌸",
-    desc: "Lembut & feminin",
-    pattern: "petal",
+    color: "#be185d",
+    accent: "#db2777",
+    desc: "Lembut & cerah",
   },
 ];
 
-type Ripple = { id: number; x: number; y: number; color: string };
+const LEGACY_MAP: Record<string, string> = {
+  blue: "classic",
+  green: "forest",
+  purple: "midnight",
+  orange: "sunset",
+  red: "sunset",
+  pink: "sakura",
+};
 
 export default function ThemePicker({ current }: { current: string }) {
   const router = useRouter();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const { previewTheme, setPreviewTheme } = useTheme();
   const [loading, setLoading] = useState<string | null>(null);
-  const [ripples, setRipples] = useState<Ripple[]>([]);
 
-  // Normalize legacy theme names
-  const normalizedCurrent = (() => {
-    const map: Record<string, string> = {
-      blue: "classic",
-      green: "forest",
-      purple: "midnight",
-      orange: "sunset",
-      red: "sunset",
-      pink: "sakura",
-    };
-    return map[current] ?? current;
-  })();
+  const normalizedCurrent = LEGACY_MAP[current] ?? current;
 
-  const addRipple = (color: string, e: React.MouseEvent) => {
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const id = Date.now();
-    setRipples((prev) => [...prev, { id, x: e.clientX - rect.left, y: e.clientY - rect.top, color }]);
-    setTimeout(() => {
-      setRipples((prev) => prev.filter((r) => r.id !== id));
-    }, 800);
-  };
-
-  const handleSelect = async (value: string, color: string, e: React.MouseEvent) => {
+  const handleSelect = async (value: string) => {
     if (value === normalizedCurrent) return;
-    addRipple(color, e);
     setLoading(value);
 
     const {
@@ -101,7 +75,10 @@ export default function ThemePicker({ current }: { current: string }) {
       return;
     }
 
-    const { error } = await supabase.from("profiles").update({ theme_accent: value }).eq("id", user.id);
+    const { error } = await supabase
+      .from("profiles")
+      .update({ theme_accent: value })
+      .eq("id", user.id);
 
     setLoading(null);
 
@@ -119,111 +96,73 @@ export default function ThemePicker({ current }: { current: string }) {
     : THEMES.find((t) => t.value === normalizedCurrent);
 
   return (
-    <div>
-      <div className="flex items-center gap-3 mb-5">
-        <span className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 font-medium">Pilih Tema</span>
-        <div className="flex-1 h-px bg-brand-primary/30" />
-      </div>
-
-      <div className="border border-brand-primary/25 bg-white/40 p-6">
-        <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-1">5 Tema Tersedia</p>
-        <p className="text-xs text-ink-muted mb-5">Hover untuk preview · Klik untuk simpan</p>
-
-        {/* Theme cards grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-          {THEMES.map((t) => {
-            const isSaved = normalizedCurrent === t.value;
-            const isPreviewing = previewTheme === t.value;
-            const processing = loading === t.value;
-            const swatchRipples = ripples.filter((r) => r.color === t.color);
-
-            return (
-              <button
-                key={t.value}
-                type="button"
-                onClick={(e) => handleSelect(t.value, t.color, e)}
-                onMouseEnter={() => {
-                  if (!loading) setPreviewTheme(t.value);
-                }}
-                onMouseLeave={() => setPreviewTheme(null)}
-                disabled={!!loading}
-                className={`relative overflow-hidden flex flex-col items-center gap-2 p-4 transition-all text-white ${
-                  isSaved
-                    ? "ring-2 ring-offset-2 ring-ink scale-[1.02]"
-                    : isPreviewing
-                      ? "ring-2 ring-offset-1 ring-ink/60 scale-[1.01]"
-                      : "hover:ring-2 hover:ring-offset-1 hover:ring-ink/30 hover:scale-[1.01]"
-                } ${processing ? "opacity-60" : ""}`}
-                style={{ backgroundColor: t.color }}
-                title={`${t.label}${isSaved ? " (aktif)" : ""}`}
-                aria-label={t.label}
-              >
-                {/* Ripple effect */}
-                <AnimatePresence>
-                  {swatchRipples.map((r) => (
-                    <motion.span
-                      key={r.id}
-                      initial={{ scale: 0, opacity: 0.7 }}
-                      animate={{ scale: 10, opacity: 0 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.7, ease: "easeOut" }}
-                      className="absolute rounded-full pointer-events-none z-0"
-                      style={{
-                        backgroundColor: "#ffffff",
-                        width: 24,
-                        height: 24,
-                        left: r.x - 12,
-                        top: r.y - 12,
-                      }}
-                    />
-                  ))}
-                </AnimatePresence>
-
-                {/* Accent stripe */}
-                <div
-                  className="absolute top-0 left-0 right-0 h-1 opacity-70"
-                  style={{ backgroundColor: t.accent }}
-                />
-
-                {/* Content */}
-                <span className="relative z-10 text-2xl leading-none mt-1">
-                  {processing ? <Loader2 size={20} className="animate-spin" /> : t.emoji}
-                </span>
-                <span className="relative z-10 text-[11px] font-semibold tracking-wide">{t.label}</span>
-                <span className="relative z-10 text-[9px] opacity-80 text-center leading-tight">{t.desc}</span>
-
-                {/* Active checkmark */}
-                {isSaved && !processing && (
-                  <motion.div
-                    initial={{ scale: 0 }}
-                    animate={{ scale: 1 }}
-                    className="absolute top-2 right-2 w-5 h-5 bg-white rounded-full flex items-center justify-center"
-                  >
-                    <Check size={11} style={{ color: t.color }} />
-                  </motion.div>
-                )}
-              </button>
-            );
-          })}
+    <section className="liquid-card p-4 sm:p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-ink/[0.08]">
+        <div className="flex items-center gap-2">
+          <Palette size={15} className="text-ink-muted shrink-0" />
+          <div>
+            <h2 className="text-sm font-semibold text-ink leading-tight">Tema aksen</h2>
+            <p className="text-[11px] text-ink-muted">Hover untuk preview, klik untuk menyimpan.</p>
+          </div>
         </div>
 
-        {/* Active theme info */}
         {activeTheme && (
-          <motion.div
-            key={activeTheme.value}
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mt-5 flex items-center gap-3"
-          >
-            <div className="flex items-center gap-2 flex-1 min-w-0">
-              <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: activeTheme.color }} />
-              <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 truncate">
-                {previewTheme ? "Preview" : "Aktif"}: {activeTheme.emoji} {activeTheme.label} — {activeTheme.desc}
-              </p>
-            </div>
-          </motion.div>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-ink/[0.04] border border-ink/10 text-[11px]">
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: activeTheme.color }}
+            />
+            <span className="text-ink-muted">{previewTheme ? "Preview:" : "Aktif:"}</span>
+            <span className="font-medium text-ink">{activeTheme.label}</span>
+          </span>
         )}
       </div>
-    </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        {THEMES.map((t) => {
+          const isSaved = normalizedCurrent === t.value;
+          const isPreviewing = previewTheme === t.value;
+          const processing = loading === t.value;
+
+          return (
+            <button
+              key={t.value}
+              type="button"
+              onClick={() => handleSelect(t.value)}
+              onMouseEnter={() => {
+                if (!loading) setPreviewTheme(t.value);
+              }}
+              onMouseLeave={() => setPreviewTheme(null)}
+              disabled={!!loading}
+              className={`rounded-lg border p-2.5 text-left transition-colors cursor-pointer ${
+                isSaved
+                  ? "border-brand-primary bg-brand-primary/[0.04]"
+                  : isPreviewing
+                    ? "border-ink/25 bg-ink/[0.02]"
+                    : "border-ink/10 bg-transparent hover:bg-ink/[0.03]"
+              } ${processing ? "opacity-60" : ""}`}
+              title={`${t.label}${isSaved ? " (aktif)" : ""}`}
+              aria-label={t.label}
+              aria-pressed={isSaved}
+            >
+              <div className="h-6 rounded-md overflow-hidden flex mb-2.5 border border-black/[0.06]">
+                <span className="w-3/4 h-full" style={{ backgroundColor: t.color }} />
+                <span className="w-1/4 h-full" style={{ backgroundColor: t.accent }} />
+              </div>
+
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-xs font-semibold text-ink truncate">{t.label}</span>
+                {processing ? (
+                  <Loader2 size={13} className="animate-spin text-ink-muted shrink-0" />
+                ) : isSaved ? (
+                  <Check size={13} strokeWidth={2.5} className="text-brand-primary shrink-0" />
+                ) : null}
+              </div>
+              <p className="text-[11px] text-ink-muted truncate mt-0.5">{t.desc}</p>
+            </button>
+          );
+        })}
+      </div>
+    </section>
   );
 }

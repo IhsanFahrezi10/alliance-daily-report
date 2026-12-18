@@ -1,11 +1,53 @@
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { format } from "date-fns";
-import { id as localeId } from "date-fns/locale";
-import { Eye, Pencil, Printer, ArrowUpRight } from "lucide-react";
+import {
+  AlertCircle,
+  Eye,
+  FileText,
+  Filter,
+  Pencil,
+  Printer,
+  RotateCcw,
+} from "lucide-react";
 
-export default async function AllReportsPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string; user?: string }> }) {
+const fullDateFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+const weekdayFmt = new Intl.DateTimeFormat("id-ID", {
+  weekday: "long",
+  timeZone: "Asia/Jakarta",
+});
+const dayNumFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit",
+  timeZone: "Asia/Jakarta",
+});
+const monthShortFmt = new Intl.DateTimeFormat("id-ID", {
+  month: "short",
+  timeZone: "Asia/Jakarta",
+});
+
+function parseDateSafe(dateStr: string): Date {
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? `${dateStr}T12:00:00Z` : dateStr);
+}
+
+function formatSafe(dateStr: string | null | undefined, fmt: Intl.DateTimeFormat): string {
+  if (!dateStr) return "—";
+  const dt = parseDateSafe(dateStr);
+  return Number.isNaN(dt.getTime()) ? "—" : fmt.format(dt);
+}
+
+const fieldClass =
+  "w-full h-[38px] rounded-xl bg-ink/[0.04] border border-ink/12 px-3 text-xs sm:text-sm text-ink focus:outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 transition-all";
+
+export default async function AllReportsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ from?: string; to?: string; user?: string }>;
+}) {
   const params = await searchParams;
   const supabase = await createClient();
 
@@ -14,13 +56,18 @@ export default async function AllReportsPage({ searchParams }: { searchParams: P
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const { data: myProfile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
+  const { data: myProfile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .single();
 
   if (!myProfile || !["admin", "super_admin"].includes(myProfile.role)) {
     redirect("/dashboard");
   }
 
-  // Query reports
+  const invalidRange = Boolean(params.from && params.to && params.from > params.to);
+
   let query = supabase
     .from("reports")
     .select(
@@ -29,24 +76,25 @@ export default async function AllReportsPage({ searchParams }: { searchParams: P
       tanggal,
       user_id,
       report_activities (id)
-    `,
+    `
     )
     .is("deleted_at", null)
     .order("tanggal", { ascending: false });
 
-  if (params.from) query = query.gte("tanggal", params.from);
-  if (params.to) query = query.lte("tanggal", params.to);
+  if (!invalidRange) {
+    if (params.from) query = query.gte("tanggal", params.from);
+    if (params.to) query = query.lte("tanggal", params.to);
+  }
   if (params.user) query = query.eq("user_id", params.user);
 
-  const { data: reportsRaw } = await query;
+  const [{ data: reportsRaw }, { data: profiles }, { data: departemenList }, { data: users }] =
+    await Promise.all([
+      invalidRange ? Promise.resolve({ data: [] }) : query,
+      supabase.from("profiles").select("id, nama, departemen_id"),
+      supabase.from("departemen").select("id, nama"),
+      supabase.from("profiles").select("id, nama").order("nama"),
+    ]);
 
-  // Fetch semua profiles untuk lookup
-  const { data: profiles } = await supabase.from("profiles").select("id, nama, departemen_id");
-
-  // Fetch semua departemen untuk lookup
-  const { data: departemenList } = await supabase.from("departemen").select("id, nama");
-
-  // Bikin map
   const profileMap = new Map<string, { nama: string; departemen_id: string | null }>();
   profiles?.forEach((p) => {
     profileMap.set(p.id, { nama: p.nama, departemen_id: p.departemen_id });
@@ -57,10 +105,11 @@ export default async function AllReportsPage({ searchParams }: { searchParams: P
     departemenMap.set(d.id, d.nama);
   });
 
-  // Gabungin manual
   const reports = (reportsRaw || []).map((r) => {
     const profile = profileMap.get(r.user_id);
-    const departemenNama = profile?.departemen_id ? departemenMap.get(profile.departemen_id) || "—" : "—";
+    const departemenNama = profile?.departemen_id
+      ? departemenMap.get(profile.departemen_id) || "—"
+      : "—";
 
     return {
       ...r,
@@ -69,169 +118,205 @@ export default async function AllReportsPage({ searchParams }: { searchParams: P
     };
   });
 
-  // List user untuk filter dropdown
-  const { data: users } = await supabase.from("profiles").select("id, nama").order("nama");
+  const hasFilters = Boolean(params.from || params.to || params.user);
 
   return (
-    <div className="space-y-6 md:space-y-8">
-      {/* HEADER */}
-      <div className="pb-5 md:pb-6 border-b border-brand-primary/25">
-        <div className="flex items-center gap-3 mb-3 flex-wrap">
-          <span className="mono text-[11px] uppercase tracking-[0.15em] text-brand-primary font-medium">Admin</span>
-          <div className="h-px w-8 bg-brand-primary" />
-          <span className="mono text-[11px] uppercase tracking-[0.2em] text-ink/60">{String(reports.length).padStart(3, "0")} Entri</span>
+    <div className="space-y-3.5">
+      {/* COMPACT HEADER */}
+      <div className="min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink leading-tight">
+            Semua Logbook
+          </h1>
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-medium tabular-nums">
+            {reports.length} entri
+          </span>
         </div>
-        <h1 className="text-3xl sm:text-4xl font-light tracking-tight">
-          Semua <span className="font-serif italic text-brand-primary">Logbook</span>
-        </h1>
-        <p className="text-xs sm:text-sm text-ink-muted mt-2">Pantau aktivitas magang seluruh peserta</p>
+        <p className="text-xs text-ink-muted mt-0.5">
+          Pantau aktivitas harian seluruh peserta magang.
+        </p>
       </div>
 
-      {/* FILTER */}
-      <form className="border border-brand-primary/25 bg-white/40">
-        <div className="p-4 md:p-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 md:gap-4">
-          <div>
-            <label className="block mono text-[11px] uppercase tracking-[0.2em] text-ink/60 mb-2">Dari Tanggal</label>
-            <input type="date" name="from" defaultValue={params.from} className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-2.5 text-sm font-mono transition-colors" />
+      {/* SINGLE-ROW FILTER FORM */}
+      <form className="liquid-card p-3 sm:p-3.5 space-y-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+          <div className="lg:col-span-3 space-y-1">
+            <label htmlFor="all-reports-from" className="text-[11px] font-medium text-ink-muted pl-1">
+              Dari tanggal
+            </label>
+            <input
+              id="all-reports-from"
+              type="date"
+              name="from"
+              defaultValue={params.from}
+              className={`${fieldClass} tabular-nums dark:[color-scheme:dark]`}
+            />
           </div>
-          <div>
-            <label className="block mono text-[11px] uppercase tracking-[0.2em] text-ink/60 mb-2">Sampai Tanggal</label>
-            <input type="date" name="to" defaultValue={params.to} className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-2.5 text-sm font-mono transition-colors" />
+
+          <div className="lg:col-span-3 space-y-1">
+            <label htmlFor="all-reports-to" className="text-[11px] font-medium text-ink-muted pl-1">
+              Sampai tanggal
+            </label>
+            <input
+              id="all-reports-to"
+              type="date"
+              name="to"
+              defaultValue={params.to}
+              className={`${fieldClass} tabular-nums dark:[color-scheme:dark]`}
+            />
           </div>
-          <div>
-            <label className="block mono text-[11px] uppercase tracking-[0.2em] text-ink/60 mb-2">Peserta</label>
-            <select name="user" defaultValue={params.user || ""} className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-2.5 text-sm transition-colors cursor-pointer">
-              <option value="">Semua Peserta</option>
+
+          <div className="lg:col-span-3 space-y-1">
+            <label htmlFor="all-reports-user" className="text-[11px] font-medium text-ink-muted pl-1">
+              Peserta
+            </label>
+            <select
+              id="all-reports-user"
+              name="user"
+              defaultValue={params.user || ""}
+              className={`${fieldClass} cursor-pointer`}
+            >
+              <option value="" className="bg-paper text-ink">
+                Semua peserta
+              </option>
               {users?.map((u) => (
-                <option key={u.id} value={u.id}>
+                <option key={u.id} value={u.id} className="bg-paper text-ink">
                   {u.nama}
                 </option>
               ))}
             </select>
           </div>
+
+          <div className="lg:col-span-3 flex items-center gap-2">
+            <button
+              type="submit"
+              className="liquid-btn-primary flex-1 h-[38px] inline-flex items-center justify-center gap-1.5 px-4 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap"
+            >
+              <Filter size={14} />
+              <span>Terapkan</span>
+            </button>
+            {hasFilters && (
+              <Link
+                href="/reports"
+                className="h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl text-xs font-medium text-ink/80 bg-ink/[0.05] hover:bg-ink/[0.09] border border-ink/10 transition-colors whitespace-nowrap"
+              >
+                <RotateCcw size={13} />
+                <span>Reset</span>
+              </Link>
+            )}
+          </div>
         </div>
-        <div className="px-4 md:px-6 pb-4 md:pb-6 grid grid-cols-2 gap-2">
-          <button type="submit" className="bg-brand-primary text-white hover:bg-brand-hover transition-colors px-4 py-3 mono text-[11px] uppercase tracking-[0.2em]">
-            Filter
-          </button>
-          <Link href="/reports" className="text-center border border-brand-primary/30 hover:bg-ink/[0.03] transition-colors px-4 py-3 mono text-[11px] uppercase tracking-[0.2em]">
-            Reset
-          </Link>
-        </div>
+
+        {invalidRange && (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400 pl-1">
+            <AlertCircle size={13} className="shrink-0" />
+            <span>Tanggal &quot;Dari&quot; tidak boleh lebih besar dari &quot;Sampai&quot;.</span>
+          </p>
+        )}
       </form>
 
-      {/* TABLE / CARDS */}
+      {/* LIST */}
       {reports.length ? (
-        <>
-          {/* Desktop */}
-          <div className="hidden md:block border border-brand-primary/25 bg-white/40">
-            <div className="grid grid-cols-12 px-5 py-3 border-b border-brand-primary/25 mono text-[10px] uppercase tracking-[0.2em] text-ink/60">
-              <div className="col-span-1">#</div>
-              <div className="col-span-3">Tanggal</div>
-              <div className="col-span-3">Nama</div>
-              <div className="col-span-2">Departemen</div>
-              <div className="col-span-1">Entri</div>
-              <div className="col-span-2 text-right">Aksi</div>
-            </div>
+        <div className="liquid-card p-1.5 sm:p-2">
+          <div className="hidden md:grid grid-cols-12 gap-x-4 px-3.5 py-2 text-[11px] font-medium text-ink-muted border-b border-ink/[0.08]">
+            <div className="col-span-6">Tanggal &amp; Peserta</div>
+            <div className="col-span-3">Departemen</div>
+            <div className="col-span-3 text-right">Aktivitas &amp; Aksi</div>
+          </div>
 
-            {reports.map((r: any, idx: number) => (
-              <div key={r.id} className="grid grid-cols-12 px-5 py-4 border-b last:border-0 border-ink/10 items-center hover:bg-brand-primary/[0.03] transition-colors group">
-                <div className="col-span-1 mono text-[11px] text-ink/60">{String(idx + 1).padStart(2, "0")}</div>
-                <div className="col-span-3">
-                  <Link href={`/report/${r.id}`}>
-                    <p className="font-serif italic text-base leading-none group-hover:text-brand-primary transition-colors">
-                      {format(new Date(r.tanggal), "d MMM yyyy", {
-                        locale: localeId,
-                      })}
+          <div className="divide-y divide-ink/[0.06]">
+            {reports.map((r: any) => {
+              const count = r.report_activities?.length || 0;
+              return (
+                <div
+                  key={r.id}
+                  className="px-3 py-2.5 sm:px-3.5 sm:py-2.5 hover:bg-ink/[0.03] transition-colors grid grid-cols-12 gap-x-4 gap-y-2 md:gap-y-0 items-center"
+                >
+                  <Link
+                    href={`/report/${r.id}`}
+                    className="col-span-12 md:col-span-6 flex items-center gap-3 min-w-0 group"
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-brand-primary/10 text-brand-primary flex flex-col items-center justify-center shrink-0 leading-none">
+                      <span className="text-xs font-semibold tabular-nums">
+                        {formatSafe(r.tanggal, dayNumFmt)}
+                      </span>
+                      <span className="text-[10px] opacity-85 mt-0.5">
+                        {formatSafe(r.tanggal, monthShortFmt)}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13px] sm:text-sm font-semibold text-ink group-hover:text-brand-primary transition-colors truncate">
+                        {r.user_nama}
+                      </p>
+                      <p className="text-[11px] text-ink-muted flex items-center gap-1.5 truncate mt-0.5">
+                        <span>{formatSafe(r.tanggal, weekdayFmt)}</span>
+                        <span className="opacity-40">·</span>
+                        <span>{formatSafe(r.tanggal, fullDateFmt)}</span>
+                        <span className="md:hidden opacity-40">·</span>
+                        <span className="md:hidden truncate">{r.departemen_nama}</span>
+                      </p>
+                    </div>
+                  </Link>
+
+                  <div className="hidden md:block md:col-span-3 min-w-0">
+                    <p className="text-xs sm:text-[13px] text-ink-muted truncate">
+                      {r.departemen_nama}
                     </p>
-                    <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mt-1">{format(new Date(r.tanggal), "EEEE", { locale: localeId })}</p>
-                  </Link>
-                </div>
-                <div className="col-span-3">
-                  <p className="text-sm truncate">{r.user_nama}</p>
-                </div>
-                <div className="col-span-2">
-                  <p className="mono text-[11px] uppercase tracking-[0.1em] text-ink-muted truncate">{r.departemen_nama}</p>
-                </div>
-                <div className="col-span-1">
-                  <span className="mono text-[11px] text-ink-muted">{String(r.report_activities?.length || 0).padStart(2, "0")}</span>
-                </div>
-                <div className="col-span-2 flex justify-end gap-1">
-                  <Link href={`/report/${r.id}`} title="Lihat" className="p-2 hover:bg-brand-primary/10 text-brand-primary transition-colors">
-                    <Eye size={14} />
-                  </Link>
-                  <Link href={`/report/${r.id}/edit`} title="Edit" className="p-2 hover:bg-yellow-100 text-yellow-700 transition-colors">
-                    <Pencil size={14} />
-                  </Link>
-                  <Link href={`/report/${r.id}/print`} title="Print PDF" className="p-2 hover:bg-green-100 text-green-700 transition-colors">
-                    <Printer size={14} />
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Mobile */}
-          <div className="md:hidden space-y-3">
-            {reports.map((r: any, idx: number) => (
-              <div key={r.id} className="border border-brand-primary/25 bg-white/40">
-                <Link href={`/report/${r.id}`} className="block p-4 active:bg-brand-primary/[0.05]">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3 min-w-0 flex-1">
-                      <span className="mono text-[11px] text-ink/60 mt-1 shrink-0">{String(idx + 1).padStart(2, "0")}</span>
-                      <div className="min-w-0 flex-1">
-                        <p className="font-serif italic text-base leading-tight">
-                          {format(new Date(r.tanggal), "d MMMM yyyy", {
-                            locale: localeId,
-                          })}
-                        </p>
-                        <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mt-1">
-                          {format(new Date(r.tanggal), "EEEE", {
-                            locale: localeId,
-                          })}
-                        </p>
-                      </div>
-                    </div>
-                    <ArrowUpRight size={14} className="text-ink/30 shrink-0 mt-1" />
                   </div>
 
-                  <div className="mt-3 pt-3 border-t border-brand-primary/20 grid grid-cols-2 gap-x-3 gap-y-2">
-                    <div>
-                      <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-0.5">Nama</p>
-                      <p className="text-xs truncate">{r.user_nama}</p>
-                    </div>
-                    <div>
-                      <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-0.5">Departemen</p>
-                      <p className="text-xs truncate">{r.departemen_nama}</p>
-                    </div>
-                    <div>
-                      <p className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-0.5">Aktivitas</p>
-                      <p className="mono text-xs">{String(r.report_activities?.length || 0).padStart(2, "0")} entri</p>
+                  <div className="col-span-12 md:col-span-3 flex items-center justify-between md:justify-end gap-2 pl-13 md:pl-0">
+                    <span className="px-2.5 py-0.5 rounded-full bg-ink/[0.05] text-ink/75 text-[11px] font-medium tabular-nums shrink-0">
+                      {count} aktivitas
+                    </span>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Link
+                        href={`/report/${r.id}`}
+                        title="Lihat"
+                        aria-label="Lihat logbook"
+                        className="w-8 h-8 rounded-lg bg-brand-primary/10 text-brand-primary hover:bg-brand-primary/18 flex items-center justify-center transition-colors"
+                      >
+                        <Eye size={14} />
+                      </Link>
+                      <Link
+                        href={`/report/${r.id}/edit`}
+                        title="Edit"
+                        aria-label="Edit logbook"
+                        className="w-8 h-8 rounded-lg bg-amber-500/12 text-amber-700 dark:text-amber-300 hover:opacity-80 flex items-center justify-center transition-opacity"
+                      >
+                        <Pencil size={14} />
+                      </Link>
+                      <Link
+                        href={`/report/${r.id}/print`}
+                        title="Cetak PDF"
+                        aria-label="Cetak PDF"
+                        className="w-8 h-8 rounded-lg bg-green-500/12 text-green-700 dark:text-green-300 hover:opacity-80 flex items-center justify-center transition-opacity"
+                      >
+                        <Printer size={14} />
+                      </Link>
                     </div>
                   </div>
-                </Link>
-
-                <div className="flex border-t border-brand-primary/20 divide-x divide-ink/10">
-                  <Link href={`/report/${r.id}`} className="flex-1 flex items-center justify-center gap-1.5 py-3 text-brand-primary active:bg-brand-primary/10 transition-colors">
-                    <Eye size={13} />
-                    <span className="mono text-[10px] uppercase tracking-[0.15em]">Lihat</span>
-                  </Link>
-                  <Link href={`/report/${r.id}/edit`} className="flex-1 flex items-center justify-center gap-1.5 py-3 text-yellow-700 active:bg-yellow-50 transition-colors">
-                    <Pencil size={13} />
-                    <span className="mono text-[10px] uppercase tracking-[0.15em]">Edit</span>
-                  </Link>
-                  <Link href={`/report/${r.id}/print`} className="flex-1 flex items-center justify-center gap-1.5 py-3 text-green-700 active:bg-green-50 transition-colors">
-                    <Printer size={13} />
-                    <span className="mono text-[10px] uppercase tracking-[0.15em]">Print</span>
-                  </Link>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
-        </>
+        </div>
       ) : (
-        <div className="border border-dashed border-ink/25 p-8 md:p-12 text-center">
-          <p className="mono text-[11px] uppercase tracking-[0.15em] text-ink/60">Tidak ada logbook untuk filter ini</p>
+        <div className="liquid-card p-10 text-center space-y-3">
+          <div className="w-11 h-11 rounded-2xl bg-ink/[0.05] text-ink/35 flex items-center justify-center mx-auto">
+            <FileText size={20} />
+          </div>
+          <div>
+            <p className="text-sm sm:text-base font-semibold text-ink">
+              {invalidRange ? "Rentang tanggal belum valid" : "Tidak ada logbook untuk filter ini"}
+            </p>
+            <p className="text-xs text-ink-muted mt-1">
+              {invalidRange
+                ? "Pastikan tanggal awal lebih kecil atau sama dengan tanggal akhir."
+                : "Coba ubah rentang tanggal atau pilih peserta lain."}
+            </p>
+          </div>
         </div>
       )}
     </div>

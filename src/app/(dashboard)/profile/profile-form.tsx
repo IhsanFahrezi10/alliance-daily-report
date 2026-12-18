@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Save } from "lucide-react";
+import { Building2, Loader2, Save, User, Users } from "lucide-react";
 
 type Props = {
   profile: {
@@ -16,9 +16,12 @@ type Props = {
   departemenList: Array<{ id: string; nama: string }>;
 };
 
+const fieldClass =
+  "w-full h-[38px] rounded-xl bg-ink/[0.04] border border-ink/12 pl-9 pr-3 text-xs sm:text-sm text-ink placeholder:text-ink/35 focus:outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 transition-all";
+
 export default function ProfileForm({ profile, departemenList }: Props) {
   const router = useRouter();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const [nama, setNama] = useState(profile.nama);
   const [departemenId, setDepartemenId] = useState(profile.departemen_id);
   const [mentorNama, setMentorNama] = useState(profile.mentor_nama);
@@ -64,62 +67,106 @@ export default function ProfileForm({ profile, departemenList }: Props) {
   };
 
   return (
-    <div>
-      <div className="flex items-center gap-3 mb-5">
-        <span className="mono text-[10px] uppercase tracking-[0.15em] text-ink/60 font-medium">Edit Profil</span>
-        <div className="flex-1 h-px bg-brand-primary/30" />
+    <section className="liquid-card p-4 sm:p-5 h-full flex flex-col gap-4">
+      <div className="flex items-center gap-2.5 pb-2.5 border-b border-ink/[0.08]">
+        <span className="w-7 h-7 rounded-lg bg-brand-primary/10 text-brand-primary flex items-center justify-center shrink-0">
+          <User size={14} />
+        </span>
+        <div>
+          <h2 className="text-sm font-semibold text-ink leading-tight">Edit profil</h2>
+          <p className="text-[11px] text-ink-muted">
+            Perbarui identitas yang tampil di workspace dan header PDF.
+          </p>
+        </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="border border-brand-primary/25 bg-white/40 divide-y divide-ink/10">
-        <div className="p-6">
-          <label className="block mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-2">Nama Lengkap</label>
-          <input
-            type="text"
-            value={nama}
-            onChange={(e) => setNama(e.target.value)}
-            placeholder="Nama lengkap kamu"
-            className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-3 text-base transition-colors placeholder:text-ink/30"
-          />
-        </div>
+      <form onSubmit={handleSubmit} className="flex-1 flex flex-col gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="space-y-1">
+            <label htmlFor="profile-nama" className="text-[11px] font-medium text-ink-muted pl-1">
+              Nama lengkap
+            </label>
+            <div className="relative">
+              <User
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/40 pointer-events-none"
+              />
+              <input
+                id="profile-nama"
+                type="text"
+                value={nama}
+                onChange={(e) => setNama(e.target.value)}
+                placeholder="Nama lengkap kamu"
+                className={fieldClass}
+              />
+            </div>
+          </div>
 
-        <div className="p-6">
-          <label className="block mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-2">Departemen</label>
-          <select
-            value={departemenId}
-            onChange={(e) => setDepartemenId(e.target.value)}
-            className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-3 text-base transition-colors cursor-pointer"
-          >
-            <option value="">— Pilih Departemen —</option>
-            {departemenList.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.nama}
-              </option>
-            ))}
-          </select>
+          <div className="space-y-1">
+            <label htmlFor="profile-dept" className="text-[11px] font-medium text-ink-muted pl-1">
+              Departemen
+            </label>
+            <div className="relative">
+              <Building2
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/40 pointer-events-none"
+              />
+              <select
+                id="profile-dept"
+                value={departemenId}
+                onChange={(e) => setDepartemenId(e.target.value)}
+                className={`${fieldClass} cursor-pointer`}
+              >
+                <option value="" className="bg-paper text-ink">
+                  — Pilih departemen —
+                </option>
+                {departemenList.map((d) => (
+                  <option key={d.id} value={d.id} className="bg-paper text-ink">
+                    {d.nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
 
         {/* Mentor field — hanya untuk non-HR Approver */}
         {!isHrApprover && (
-          <div className="p-6">
-            <label className="block mono text-[10px] uppercase tracking-[0.15em] text-ink/60 mb-2">Nama Mentor</label>
-            <input
-              type="text"
-              value={mentorNama}
-              onChange={(e) => setMentorNama(e.target.value)}
-              placeholder="Nama mentor yang membimbing kamu"
-              className="w-full bg-transparent border-0 border-b border-ink/25 focus:border-brand-primary focus:outline-none py-3 text-base transition-colors placeholder:text-ink/30"
-            />
-            <p className="mono text-[9px] uppercase tracking-[0.15em] text-ink/40 mt-2">Nama ini akan muncul di header laporan PDF</p>
+          <div className="space-y-1">
+            <label htmlFor="profile-mentor" className="text-[11px] font-medium text-ink-muted pl-1">
+              Nama mentor
+            </label>
+            <div className="relative">
+              <Users
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/40 pointer-events-none"
+              />
+              <input
+                id="profile-mentor"
+                type="text"
+                value={mentorNama}
+                onChange={(e) => setMentorNama(e.target.value)}
+                placeholder="Nama mentor yang membimbing kamu"
+                className={fieldClass}
+              />
+            </div>
+            <p className="text-[11px] text-ink-muted pl-1">
+              Nama ini akan muncul di bagian header laporan PDF.
+            </p>
           </div>
         )}
 
-        <div className="p-6">
-          <button type="submit" disabled={loading} className="flex items-center gap-2 bg-brand-primary text-white hover:bg-brand-hover disabled:opacity-60 transition-colors px-6 py-3.5 mono text-[11px] uppercase tracking-[0.15em]">
-            <Save size={13} />
-            {loading ? "Menyimpan..." : "Simpan Perubahan"}
+        <div className="mt-auto pt-3 border-t border-ink/[0.08] flex items-center justify-end">
+          <button
+            type="submit"
+            disabled={loading}
+            className="liquid-btn-primary h-[38px] inline-flex items-center justify-center gap-2 rounded-full px-5 text-xs sm:text-sm font-medium disabled:opacity-60 w-full sm:w-auto"
+          >
+            {loading ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+            <span>{loading ? "Menyimpan..." : "Simpan perubahan"}</span>
           </button>
         </div>
       </form>
-    </div>
+    </section>
   );
 }

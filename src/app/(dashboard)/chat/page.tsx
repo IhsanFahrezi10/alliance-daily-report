@@ -33,20 +33,17 @@ export default async function ChatPage() {
 
   if (!user) redirect("/login");
 
-  // Ambil profil user saat ini
   const { data: profile } = await supabase
     .from("profiles")
     .select("id, nama, role, avatar_url")
     .eq("id", user.id)
     .single();
 
-  // Proteksi hak akses: role 'user' (intern) dan admin / super_admin
   const allowedRoles = ["user", "super_admin", "admin"];
   if (!allowedRoles.includes(profile?.role)) {
     redirect("/dashboard");
   }
 
-  // Ambil semua daftar anak intern + admin untuk mention
   const { data: internsRaw } = await supabase
     .from("profiles")
     .select("id, nama, role, avatar_url, departemen:departemen_id(nama)")
@@ -62,7 +59,6 @@ export default async function ChatPage() {
       : u.departemen?.nama || "Magang",
   }));
 
-  // Ambil histori pesan chat
   let initialMessages: ChatMessage[] = [];
   let needsSetup = false;
 
@@ -99,22 +95,16 @@ export default async function ChatPage() {
   }
 
   return (
-    <div className="space-y-3 sm:space-y-4">
-      {/* Page Header */}
-      <div className="pb-2.5 sm:pb-3 border-b border-brand-primary/25">
-        <div className="flex items-center gap-2 sm:gap-3 mb-1 flex-wrap">
-          <span className="mono text-[9px] sm:text-[10px] uppercase tracking-[0.2em] text-brand-primary font-medium">
-            Fitur Utama Intern
-          </span>
-          <div className="h-px w-6 sm:w-8 bg-brand-primary/30" />
-          <span className="mono text-[9px] sm:text-[10px] uppercase tracking-[0.15em] text-ink/50">
-            {interns.length} Rekan Magang
-          </span>
-        </div>
-        <div className="flex items-center justify-between">
-          <h1 className="text-xl sm:text-2xl md:text-3xl font-light tracking-tight">
-            Ruang Obrolan <span className="font-serif italic text-brand-primary">Intern</span>
+    <div className="space-y-2.5">
+      {/* Slim 1-Row Page Header */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-ink leading-tight">
+            Ruang Obrolan Intern
           </h1>
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-medium tabular-nums shrink-0">
+            {interns.length} rekan magang
+          </span>
         </div>
       </div>
 
@@ -129,4 +119,3 @@ export default async function ChatPage() {
     </div>
   );
 }
-
